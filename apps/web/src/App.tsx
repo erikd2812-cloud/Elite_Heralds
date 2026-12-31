@@ -38,7 +38,7 @@ function ageFromDate(value: string): number | null {
 function passwordIsValid(value: string): boolean {
   return value.length >= 8 && value.length <= 64 &&
     /[A-Z]/.test(value) && /[0-9]/.test(value) &&
-    /[^\\p{L}\\p{N}\\s]/u.test(value) && !/\\p{Extended_Pictographic}/u.test(value);
+    /[^\p{L}\p{N}\\s]/u.test(value) && !/\p{Extended_Pictographic}/u.test(value);
 }
 
 export default function App() {
