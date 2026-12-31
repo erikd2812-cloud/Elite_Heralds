@@ -26,7 +26,7 @@ const emptyRegistration: Registration = {
 
 function ageFromDate(value: string): number | null {
   if (!value) return null;
-  const [year, month, day] = value.split("-").map(Number);
+  const [year = 0, month = 0, day = 0] = value.split("-").map(Number);
   if (!year || !month || !day) return null;
   const today = new Date();
   let age = today.getUTCFullYear() - year;
