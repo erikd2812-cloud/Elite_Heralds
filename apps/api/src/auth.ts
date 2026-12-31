@@ -1,0 +1,114 @@
+import type { FastifyInstance } from "fastify";
+import argon2 from "argon2";
+import { z } from "zod";
+import { pool } from "./db.js";
+
+const registerSchema = z.object({
+  fullName: z.string().trim().min(3).max(160),
+  username: z.string().trim().min(3).max(40).regex(/^[\p{L}\p{N}_.-]+$/u),
+  birthDate: z.string().date(),
+  phone: z.string().trim().min(5).max(30),
+  email: z.string().trim().email().max(254),
+  sex: z.enum(["M", "F"]),
+  password: z.string().min(8).max(64)
+    .regex(/[A-Z]/, "La contraseña requiere una mayúscula.")
+    .regex(/[0-9]/, "La contraseña requiere un número.")
+    .regex(/[^\p{L}\p{N}\s]/u, "La contraseña requiere un símbolo.")
+    .refine(value => !/\p{Extended_Pictographic}/u.test(value), "No se permiten emojis."),
+  clubName: z.string().trim().min(2).max(160),
+  clubLocation: z.string().trim().min(2).max(160),
+  country: z.string().trim().min(2).max(100),
+});
+
+const loginSchema = z.object({
+  identifier: z.string().trim().min(1).max(254),
+  password: z.string().min(1).max(64),
+});
+
+function ageAt(dateValue: string): number {
+  const dob = new Date(`${dateValue}T00:00:00.000Z`);
+  const now = new Date();
+  let age = now.getUTCFullYear() - dob.getUTCFullYear();
+  if (now.getUTCMonth() < dob.getUTCMonth() ||
+      (now.getUTCMonth() === dob.getUTCMonth() && now.getUTCDate() < dob.getUTCDate())) age -= 1;
+  return age;
+}
+
+export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/v1/auth/register", async (request, reply) => {
+    const parsed = registerSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "Datos de registro inválidos.", issues: parsed.error.issues });
+    const data = parsed.data;
+    const age = ageAt(data.birthDate);
+    if (age < 10) return reply.code(400).send({ message: "La edad mínima para registrarse es 10 años." });
+    const category = age >= 16 ? "GUIA_MAYOR" : "CONQUISTADOR";
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const duplicate = await client.query(
+        "SELECT id FROM users WHERE lower(email)=lower($1) OR phone=$2 OR lower(username)=lower($3) LIMIT 1",
+        [data.email, data.phone, data.username],
+      );
+      if (duplicate.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ message: "El correo, teléfono o nombre de usuario ya está registrado." });
+      }
+      const userResult = await client.query(
+        `INSERT INTO users (full_name, username, birth_date, phone, email, sex, category, account_status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING')
+         RETURNING id`,
+        [data.fullName, data.username, data.birthDate, data.phone, data.email, data.sex, category],
+      );
+      const userId = userResult.rows[0].id as string;
+      const passwordHash = await argon2.hash(data.password, { type: argon2.argon2id });
+      await client.query(
+        "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1,$2)",
+        [userId, passwordHash],
+      );
+      await client.query(
+        `INSERT INTO registration_applications (user_id, declared_club_name, declared_club_location, country, status)
+         VALUES ($1,$2,$3,$4,'PENDING')`,
+        [userId, data.clubName, data.clubLocation, data.country],
+      );
+      await client.query("COMMIT");
+      return reply.code(201).send({ status: "PENDING", message: "Solicitud de registro enviada para revisión." });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(500).send({ message: "No fue posible completar el registro." });
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post("/v1/auth/login", async (request, reply) => {
+    const parsed = loginSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "Credenciales inválidas." });
+    const identifier = parsed.data.identifier.trim();
+    const result = await pool.query(
+      `SELECT u.id, u.account_status, c.password_hash
+       FROM users u JOIN user_credentials c ON c.user_id = u.id
+       WHERE lower(u.email)=lower($1) OR u.phone=$1 OR lower(u.username)=lower($1) OR lower(u.full_name)=lower($1)
+       LIMIT 2`,
+      [identifier],
+    );
+    if (result.rowCount !== 1) return reply.code(401).send({ message: "Identificador o contraseña incorrectos." });
+    const user = result.rows[0] as { id: string; account_status: string; password_hash: string };
+    const valid = await argon2.verify(user.password_hash, parsed.data.password);
+    if (!valid) return reply.code(401).send({ message: "Identificador o contraseña incorrectos." });
+    if (user.account_status !== "ACTIVE") {
+      return reply.code(403).send({ message: "La cuenta todavía no está aprobada o no está habilitada." });
+    }
+    const accessToken = app.jwt.sign({ sub: user.id }, { expiresIn: "15m" });
+    return reply.send({ accessToken, tokenType: "Bearer", expiresIn: 900 });
+  });
+
+  app.get("/v1/auth/me", { preHandler: [app.authenticate] }, async request => {
+    const result = await pool.query(
+      "SELECT id, full_name, username, category, account_status FROM users WHERE id=$1",
+      [request.user.sub],
+    );
+    if (!result.rowCount) return { message: "Cuenta no encontrada." };
+    return { user: result.rows[0] };
+  });
+}
