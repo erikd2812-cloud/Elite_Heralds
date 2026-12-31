@@ -13,7 +13,7 @@ const registerSchema = z.object({
   password: z.string().min(8).max(64)
     .regex(/[A-Z]/, "La contraseña requiere una mayúscula.")
     .regex(/[0-9]/, "La contraseña requiere un número.")
-    .regex(/[^\p{L}\p{N}\\s]/u, "La contraseña requiere un símbolo.")
+    .regex(/[^\p{L}\p{N}\s]/u, "La contraseña requiere un símbolo.")
     .refine(value => !/\p{Extended_Pictographic}/u.test(value), "No se permiten emojis."),
   clubName: z.string().trim().min(2).max(160).optional(),
   clubLocation: z.string().trim().min(2).max(160).optional(),
