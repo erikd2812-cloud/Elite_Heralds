@@ -36,7 +36,7 @@ BEGIN
     RETURN NULL;
   END IF;
 
-  IF EXTRACT(YEAR FROM age(CURRENT_DATE, v_birth_date)) >= 16 THEN
+  IF EXTRACT(YEAR FROM age((now() AT TIME ZONE 'UTC')::date, v_birth_date)) >= 16 THEN
     v_current := 'GUIA_MAYOR';
   ELSE
     v_current := 'CONQUISTADOR';
