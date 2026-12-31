@@ -5,7 +5,7 @@ import { pool } from "./db.js";
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(3).max(160),
-  username: z.string().trim().min(3).max(40).regex(/^[\\p{L}\\p{N}_.-]+$/u),
+  username: z.string().trim().min(3).max(40).regex(/^[\p{L}\p{N}_.-]+$/u),
   birthDate: z.string().date(),
   phone: z.string().trim().min(5).max(30),
   email: z.string().trim().email().max(254),
@@ -13,8 +13,8 @@ const registerSchema = z.object({
   password: z.string().min(8).max(64)
     .regex(/[A-Z]/, "La contraseña requiere una mayúscula.")
     .regex(/[0-9]/, "La contraseña requiere un número.")
-    .regex(/[^\\p{L}\\p{N}\\s]/u, "La contraseña requiere un símbolo.")
-    .refine(value => !/\\p{Extended_Pictographic}/u.test(value), "No se permiten emojis."),
+    .regex(/[^\p{L}\p{N}\\s]/u, "La contraseña requiere un símbolo.")
+    .refine(value => !/\p{Extended_Pictographic}/u.test(value), "No se permiten emojis."),
   clubName: z.string().trim().min(2).max(160).optional(),
   clubLocation: z.string().trim().min(2).max(160).optional(),
   clubsServed: z.array(z.string().trim().min(2).max(160)).max(20).optional(),
