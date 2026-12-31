@@ -29,7 +29,7 @@ const loginSchema = z.object({
 });
 
 function ageAt(dateValue: string): number {
-  const [year, month, day] = dateValue.split("-").map(Number);
+  const [year = 0, month = 0, day = 0] = dateValue.split("-").map(Number);
   const now = new Date();
   let age = now.getUTCFullYear() - year;
   if (now.getUTCMonth() + 1 < month ||
