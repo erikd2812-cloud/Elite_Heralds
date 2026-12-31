@@ -1,0 +1,15 @@
+{
+  "name": "elite-heralds",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/web",
+    "apps/api"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @elite-heralds/web",
+    "dev:api": "npm run dev --workspace @elite-heralds/api",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspace @elite-heralds/web && npm run build --workspace @elite-heralds/api"
+  }
+}
