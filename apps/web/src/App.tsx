@@ -12,30 +12,33 @@ type Registration = {
   confirmPassword: string;
   clubName: string;
   clubLocation: string;
+  clubsServed: string[];
+  residenceCity: string;
+  residenceRegion: string;
   country: string;
 };
 
 const emptyRegistration: Registration = {
   fullName: "", username: "", birthDate: "", phone: "", email: "", sex: "M",
-  password: "", confirmPassword: "", clubName: "", clubLocation: "", country: "",
+  password: "", confirmPassword: "", clubName: "", clubLocation: "",
+  clubsServed: [""], residenceCity: "", residenceRegion: "", country: "",
 };
 
 function ageFromDate(value: string): number | null {
   if (!value) return null;
-  const dob = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(dob.getTime())) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  if (!year || !month || !day) return null;
   const today = new Date();
-  let age = today.getFullYear() - dob.getFullYear();
-  const beforeBirthday = today.getMonth() < dob.getMonth() ||
-    (today.getMonth() === dob.getMonth() && today.getDate() < dob.getDate());
-  if (beforeBirthday) age -= 1;
+  let age = today.getUTCFullYear() - year;
+  if (today.getUTCMonth() + 1 < month ||
+      (today.getUTCMonth() + 1 === month && today.getUTCDate() < day)) age -= 1;
   return age;
 }
 
 function passwordIsValid(value: string): boolean {
   return value.length >= 8 && value.length <= 64 &&
     /[A-Z]/.test(value) && /[0-9]/.test(value) &&
-    /[^\p{L}\p{N}\s]/u.test(value) && !/\p{Extended_Pictographic}/u.test(value);
+    /[^\\p{L}\\p{N}\\s]/u.test(value) && !/\\p{Extended_Pictographic}/u.test(value);
 }
 
 export default function App() {
@@ -50,10 +53,18 @@ export default function App() {
   const [error, setError] = useState("");
 
   const age = useMemo(() => ageFromDate(form.birthDate), [form.birthDate]);
-  const category = age === null ? "" : age >= 16 ? "Guía Mayor" : age >= 10 ? "Conquistador" : "No elegible por edad";
+  const isGuide = age !== null && age >= 16;
+  const category = age === null ? "" : isGuide ? "Guía Mayor" : age >= 10 ? "Conquistador" : "No elegible por edad";
 
   function update<K extends keyof Registration>(key: K, value: Registration[K]) {
     setForm(current => ({ ...current, [key]: value }));
+  }
+
+  function updateServedClub(index: number, value: string) {
+    setForm(current => ({
+      ...current,
+      clubsServed: current.clubsServed.map((club, clubIndex) => clubIndex === index ? value : club),
+    }));
   }
 
   function changeMode(next: Mode) {
@@ -88,6 +99,8 @@ export default function App() {
       if (age === null || age < 10) { setError("La edad mínima para registrarse es 10 años."); return; }
       setError(""); setStep(2); return;
     }
+    const servedClubs = form.clubsServed.map(club => club.trim()).filter(Boolean);
+    if (isGuide && servedClubs.length === 0) { setError("Indica al menos un Club de Conquistadores que atiendes."); return; }
     setBusy(true); setError(""); setMessage("");
     try {
       const response = await fetch("/v1/auth/register", {
@@ -95,7 +108,10 @@ export default function App() {
         body: JSON.stringify({
           fullName: form.fullName, username: form.username, birthDate: form.birthDate,
           phone: form.phone, email: form.email, sex: form.sex, password: form.password,
-          clubName: form.clubName, clubLocation: form.clubLocation, country: form.country,
+          ...(isGuide
+            ? { clubsServed: servedClubs, residenceCity: form.residenceCity, residenceRegion: form.residenceRegion }
+            : { clubName: form.clubName, clubLocation: form.clubLocation }),
+          country: form.country,
         }),
       });
       const data = await response.json();
@@ -143,7 +159,7 @@ export default function App() {
           ) : (
             <form onSubmit={submitRegistration}>
               <p className="eyebrow">REGISTRO · PASO {step} DE 2</p>
-              <h2>{step === 1 ? "Crea tu cuenta" : "Información del Club"}</h2>
+              <h2>{step === 1 ? "Crea tu cuenta" : isGuide ? "Datos de Guía Mayor" : "Información del Club"}</h2>
               {step === 1 ? <>
                 <label>Nombre completo<input required value={form.fullName} onChange={e => update("fullName", e.target.value)} /></label>
                 <label>Nombre de usuario<input required minLength={3} value={form.username} onChange={e => update("username", e.target.value)} autoComplete="username" /></label>
@@ -156,9 +172,25 @@ export default function App() {
                 <label>Confirmar contraseña<input required type={showPassword ? "text" : "password"} value={form.confirmPassword} onChange={e => update("confirmPassword", e.target.value)} autoComplete="new-password" /></label>
                 <label className="check-label"><input type="checkbox" checked={showPassword} onChange={e => setShowPassword(e.target.checked)} /> Mostrar contraseñas</label>
                 <button className="primary-button">Continuar</button>
+              </> : isGuide ? <>
+                <p className="category-hint">Como Guía Mayor puedes atender más de un Club. La categoría se determina automáticamente por tu fecha de nacimiento.</p>
+                <label>Ciudad de residencia<input required value={form.residenceCity} onChange={e => update("residenceCity", e.target.value)} /></label>
+                <label>Provincia / Estado<input required value={form.residenceRegion} onChange={e => update("residenceRegion", e.target.value)} /></label>
+                <label>País<input required value={form.country} onChange={e => update("country", e.target.value)} /></label>
+                <div className="served-clubs">
+                  <p className="field-heading">Clubes de Conquistadores que atiendes</p>
+                  {form.clubsServed.map((club, index) => (
+                    <div className="club-input-row" key={index}>
+                      <input aria-label={`Club atendido ${index + 1}`} required={index === 0} placeholder={`Nombre del Club ${index + 1}`} value={club} onChange={e => updateServedClub(index, e.target.value)} />
+                      {form.clubsServed.length > 1 && <button type="button" className="remove-club" aria-label="Quitar Club" onClick={() => update("clubsServed", form.clubsServed.filter((_, i) => i !== index))}>×</button>}
+                    </div>
+                  ))}
+                  <button type="button" className="add-club" onClick={() => update("clubsServed", [...form.clubsServed, ""])}>+ Agregar otro Club</button>
+                </div>
+                <div className="button-row"><button className="secondary-button" type="button" onClick={() => { setStep(1); setError(""); }}>Atrás</button><button className="primary-button" disabled={busy}>{busy ? "Enviando…" : "Enviar solicitud"}</button></div>
               </> : <>
                 <label>Nombre del Club<input required value={form.clubName} onChange={e => update("clubName", e.target.value)} /></label>
-                <label>Ubicación del Club (ciudad/provincia/estado)<input required value={form.clubLocation} onChange={e => update("clubLocation", e.target.value)} /></label>
+                <label>Lugar de residencia del Club<input required value={form.clubLocation} onChange={e => update("clubLocation", e.target.value)} /></label>
                 <label>País<input required value={form.country} onChange={e => update("country", e.target.value)} /></label>
                 <div className="button-row"><button className="secondary-button" type="button" onClick={() => { setStep(1); setError(""); }}>Atrás</button><button className="primary-button" disabled={busy}>{busy ? "Enviando…" : "Enviar solicitud"}</button></div>
               </>}
