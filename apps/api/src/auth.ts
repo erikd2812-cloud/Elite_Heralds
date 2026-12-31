@@ -73,6 +73,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         [data.fullName, data.username, data.birthDate, data.phone, data.email, data.sex, category],
       );
       const userId = userResult.rows[0].id as string;
+      await client.query(
+        "INSERT INTO user_category_history (user_id, previous_category, new_category, change_source) VALUES ($1,NULL,$2,'REGISTRATION')",
+        [userId, category],
+      );
       const passwordHash = await argon2.hash(data.password, { type: argon2.argon2id });
       await client.query(
         "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1,$2)",
@@ -127,6 +131,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const user = result.rows[0] as { id: string; account_status: string; password_hash: string };
     const valid = await argon2.verify(user.password_hash, parsed.data.password);
     if (!valid) return reply.code(401).send({ message: "Identificador o contraseña incorrectos." });
+    await pool.query("SELECT sync_user_category($1)", [user.id]);
     if (user.account_status !== "ACTIVE") {
       return reply.code(403).send({ message: "La cuenta todavía no está aprobada o no está habilitada." });
     }
@@ -135,6 +140,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get("/v1/auth/me", { preHandler: [app.authenticate] }, async request => {
+    await pool.query("SELECT sync_user_category($1)", [request.user.sub]);
     const result = await pool.query(
       "SELECT id, full_name, username, category, account_status FROM users WHERE id=$1",
       [request.user.sub],
