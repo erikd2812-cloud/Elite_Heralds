@@ -6,7 +6,7 @@ import { pool } from "./db.js";
 const registerSchema = z.object({
   fullName: z.string().trim().min(3).max(160),
   username: z.string().trim().min(3).max(40).regex(/^[\p{L}\p{N}_.-]+$/u),
-  birthDate: z.string().date(),
+  birthDate: z.iso.date(),
   phone: z.string().trim().min(5).max(30),
   email: z.string().trim().email().max(254),
   sex: z.enum(["M", "F"]),
