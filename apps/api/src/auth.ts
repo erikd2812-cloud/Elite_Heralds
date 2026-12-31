@@ -5,7 +5,7 @@ import { pool } from "./db.js";
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(3).max(160),
-  username: z.string().trim().min(3).max(40).regex(/^[\p{L}\p{N}_.-]+$/u),
+  username: z.string().trim().min(3).max(40).regex(/^[\\p{L}\\p{N}_.-]+$/u),
   birthDate: z.string().date(),
   phone: z.string().trim().min(5).max(30),
   email: z.string().trim().email().max(254),
@@ -13,10 +13,13 @@ const registerSchema = z.object({
   password: z.string().min(8).max(64)
     .regex(/[A-Z]/, "La contraseña requiere una mayúscula.")
     .regex(/[0-9]/, "La contraseña requiere un número.")
-    .regex(/[^\p{L}\p{N}\s]/u, "La contraseña requiere un símbolo.")
-    .refine(value => !/\p{Extended_Pictographic}/u.test(value), "No se permiten emojis."),
-  clubName: z.string().trim().min(2).max(160),
-  clubLocation: z.string().trim().min(2).max(160),
+    .regex(/[^\\p{L}\\p{N}\\s]/u, "La contraseña requiere un símbolo.")
+    .refine(value => !/\\p{Extended_Pictographic}/u.test(value), "No se permiten emojis."),
+  clubName: z.string().trim().min(2).max(160).optional(),
+  clubLocation: z.string().trim().min(2).max(160).optional(),
+  clubsServed: z.array(z.string().trim().min(2).max(160)).max(20).optional(),
+  residenceCity: z.string().trim().min(2).max(120).optional(),
+  residenceRegion: z.string().trim().min(2).max(120).optional(),
   country: z.string().trim().min(2).max(100),
 });
 
@@ -26,11 +29,11 @@ const loginSchema = z.object({
 });
 
 function ageAt(dateValue: string): number {
-  const dob = new Date(`${dateValue}T00:00:00.000Z`);
+  const [year, month, day] = dateValue.split("-").map(Number);
   const now = new Date();
-  let age = now.getUTCFullYear() - dob.getUTCFullYear();
-  if (now.getUTCMonth() < dob.getUTCMonth() ||
-      (now.getUTCMonth() === dob.getUTCMonth() && now.getUTCDate() < dob.getUTCDate())) age -= 1;
+  let age = now.getUTCFullYear() - year;
+  if (now.getUTCMonth() + 1 < month ||
+      (now.getUTCMonth() + 1 === month && now.getUTCDate() < day)) age -= 1;
   return age;
 }
 
@@ -41,7 +44,17 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const data = parsed.data;
     const age = ageAt(data.birthDate);
     if (age < 10) return reply.code(400).send({ message: "La edad mínima para registrarse es 10 años." });
-    const category = age >= 16 ? "GUIA_MAYOR" : "CONQUISTADOR";
+
+    const isGuide = age >= 16;
+    const clubs = isGuide ? (data.clubsServed ?? []) : (data.clubName ? [data.clubName] : []);
+    if (isGuide && (!clubs.length || !data.residenceCity || !data.residenceRegion)) {
+      return reply.code(400).send({ message: "Para Guías Mayores debes indicar al menos un Club, ciudad y provincia/estado de residencia." });
+    }
+    if (!isGuide && (!data.clubName || !data.clubLocation)) {
+      return reply.code(400).send({ message: "Para Conquistadores debes indicar el Club y su lugar de residencia." });
+    }
+
+    const category = isGuide ? "GUIA_MAYOR" : "CONQUISTADOR";
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -65,11 +78,29 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1,$2)",
         [userId, passwordHash],
       );
-      await client.query(
-        `INSERT INTO registration_applications (user_id, declared_club_name, declared_club_location, country, status)
-         VALUES ($1,$2,$3,$4,'PENDING')`,
-        [userId, data.clubName, data.clubLocation, data.country],
+      const applicationResult = await client.query(
+        `INSERT INTO registration_applications
+          (user_id, declared_club_name, declared_club_location, country, residence_city, residence_region, status)
+         VALUES ($1,$2,$3,$4,$5,$6,'PENDING')
+         RETURNING id`,
+        [
+          userId,
+          isGuide ? null : data.clubName!,
+          isGuide ? null : data.clubLocation!,
+          data.country,
+          isGuide ? data.residenceCity! : null,
+          isGuide ? data.residenceRegion! : null,
+        ],
       );
+      const applicationId = applicationResult.rows[0].id as string;
+      for (const clubName of clubs) {
+        await client.query(
+          `INSERT INTO registration_club_declarations
+            (application_id, declared_club_name, declared_club_location)
+           VALUES ($1,$2,$3)`,
+          [applicationId, clubName, isGuide ? null : data.clubLocation!],
+        );
+      }
       await client.query("COMMIT");
       return reply.code(201).send({ status: "PENDING", message: "Solicitud de registro enviada para revisión." });
     } catch (error) {
