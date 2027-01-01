@@ -62,6 +62,7 @@ try {
     [apId]
   )).rows[0].id;
   await rejected("UPDATE administrative_audit_events SET reason='tampered' WHERE id=$1",[audit],"audit update");
+  await rejected("UPDATE administrative_audit_events SET actor_user_id=NULL WHERE id=$1",[audit],"direct audit identity anonymization");
   await rejected("DELETE FROM administrative_audit_events WHERE id=$1",[audit],"audit delete");
 
   const review=(await client.query(
