@@ -244,6 +244,7 @@ try {
 \n  console.log("Platform decision tests passed: AP, Zone and Club authority paths, fallback approval, membership assignment, email verification, rejection, and AP transfer.");
 } finally {
   if (outboxIds.length) await pool.query("DELETE FROM notification_outbox WHERE id=ANY($1::uuid[])", [outboxIds]).catch(() => undefined);
+  if (userIds.length) await pool.query("DELETE FROM platform_authority_history WHERE previous_user_id=ANY($1::uuid[]) OR new_user_id=ANY($1::uuid[]) OR transferred_by_user_id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
   if (userIds.length) await pool.query("DELETE FROM platform_authority WHERE user_id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
   if (applicationIds.length) await pool.query("DELETE FROM registration_applications WHERE id=ANY($1::uuid[])", [applicationIds]).catch(() => undefined);
   if (userIds.length) await pool.query("DELETE FROM users WHERE id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
