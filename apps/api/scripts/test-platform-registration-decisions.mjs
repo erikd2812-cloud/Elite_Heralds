@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import argon2 from "argon2";
+import Fastify from "fastify";
+import jwt from "@fastify/jwt";
+
+process.env.JWT_SECRET ??= "ci-only-registration-route-secret-32-bytes-minimum";
+process.env.OUTBOX_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
+const { registerPlatformAdminRoutes } = await import("../src/platform-admin-routes.ts");
+const { registerAuthActionRoutes } = await import("../src/auth-action-routes.ts");
+const { registerRegistrationRoutes } = await import("../src/registration-routes.ts");
+const { decryptOutboxPayload } = await import("../src/auth-actions.ts");
+const { pool } = await import("../src/db.ts");
+const app = Fastify();
+const suffix = randomUUID().replaceAll("-", "");
+const userIds = [];
+const applicationIds = [];
+const organizationIds = [];
+const outboxIds = [];
+
+async function createUser(index, status = "PENDING", category = "GUIA_MAYOR") {
+  const result = await pool.query(
+    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M',$5,$6,CASE WHEN $6='ACTIVE' THEN now() ELSE NULL END) RETURNING id,email",
+    ["Decision Test " + index, "decision-" + index + "-" + suffix.slice(0, 8),
+     "+1881" + index + suffix.slice(0, 8), "decision-" + index + "-" + suffix + "@example.invalid", category, status],
+  );
+  userIds.push(result.rows[0].id);
+  await pool.query(
+    "INSERT INTO user_credentials (user_id,password_hash) VALUES ($1,$2)",
+    [result.rows[0].id, await argon2.hash("StrongPass1!", { type: argon2.argon2id })],
+  );
+  return result.rows[0];
+}
+
+try {
+  await app.register(jwt, { secret: process.env.JWT_SECRET });
+  app.decorate("authenticate", async (request, reply) => {
+    try {
+      await request.jwtVerify();
+      const active = await pool.query("SELECT id FROM users WHERE id=$1 AND account_status='ACTIVE'", [request.user.sub]);
+      if (!active.rowCount) await reply.code(401).send({ message: "Autenticación requerida." });
+    } catch {
+      await reply.code(401).send({ message: "Autenticación requerida." });
+    }
+  });
+  await registerPlatformAdminRoutes(app);
+  await registerAuthActionRoutes(app);
+  await registerRegistrationRoutes(app);
+  await app.ready();
+
+  const admin = await createUser(1, "ACTIVE");
+  await pool.query("INSERT INTO platform_authority (singleton,user_id) VALUES (1,$1)", [admin.id]);
+  const token = app.jwt.sign({ sub: admin.id }, { expiresIn: "15m" });
+
+  const division = await pool.query("INSERT INTO organizations (organization_type,name,status) VALUES ('DIVISION',$1,'ACTIVE') RETURNING id", ["Decision Division " + suffix.slice(0, 6)]);
+  const union = await pool.query("INSERT INTO organizations (parent_organization_id,organization_type,name,status) VALUES ($1,'UNION',$2,'ACTIVE') RETURNING id", [division.rows[0].id, "Decision Union " + suffix.slice(0, 6)]);
+  const association = await pool.query("INSERT INTO organizations (parent_organization_id,organization_type,name,status) VALUES ($1,'ASSOCIATION',$2,'ACTIVE') RETURNING id", [union.rows[0].id, "Decision Association " + suffix.slice(0, 6)]);
+  const zone = await pool.query("INSERT INTO organizations (parent_organization_id,organization_type,name,status,city,region) VALUES ($1,'DISTRICT_ZONE',$2,'ACTIVE','San Juan','San Juan') RETURNING id", [association.rows[0].id, "Decision Zone " + suffix.slice(0, 6)]);
+  const club = await pool.query("INSERT INTO organizations (parent_organization_id,organization_type,name,status,country,city) VALUES ($1,'CLUB',$2,'ACTIVE','Puerto Rico','San Juan') RETURNING id", [zone.rows[0].id, "Decision Club " + suffix.slice(0, 6)]);
+  organizationIds.push(division.rows[0].id, union.rows[0].id, association.rows[0].id, zone.rows[0].id, club.rows[0].id);
+
+  const applicant = await createUser(2);
+  const application = await pool.query(
+    "INSERT INTO registration_applications (user_id,country,residence_city,residence_region,status) VALUES ($1,'Puerto Rico','San Juan','San Juan','PENDING') RETURNING id",
+    [applicant.id],
+  );
+  applicationIds.push(application.rows[0].id);
+  const declaration = await pool.query(
+    "INSERT INTO registration_club_declarations (application_id,declared_club_name,organization_id,resolution_status) VALUES ($1,$2,$3,'CANDIDATE_EXISTING') RETURNING id",
+    [application.rows[0].id, "Decision Club " + suffix.slice(0, 6), club.rows[0].id],
+  );
+  const statusToken = randomUUID().replaceAll("-", "") + randomUUID().replaceAll("-", "");
+  await pool.query(
+    "INSERT INTO registration_status_tokens (application_id,token_hash,expires_at) VALUES ($1,$2,NULL)",
+    [application.rows[0].id, createHash("sha256").update(statusToken).digest("hex")],
+  );
+
+  const approved = await app.inject({
+    method: "POST",
+    url: "/v1/admin/registration-applications/" + application.rows[0].id + "/decision",
+    headers: { authorization: "Bearer " + token },
+    payload: { decision: "APPROVED" },
+  });
+  assert.equal(approved.statusCode, 200, approved.body);
+  assert.equal(approved.json().status, "APPROVED_PENDING_EMAIL_VERIFICATION");
+  outboxIds.push(approved.json().deliveryReference);
+
+  const membership = await pool.query(
+    "SELECT membership_type,status FROM organization_memberships WHERE user_id=$1 AND organization_id=$2",
+    [applicant.id, club.rows[0].id],
+  );
+  assert.equal(membership.rowCount, 1);
+  assert.equal(membership.rows[0].membership_type, "SERVES");
+  assert.equal(membership.rows[0].status, "ACTIVE");
+
+  const outbox = await pool.query(
+    "SELECT payload_ciphertext,payload_nonce,payload_auth_tag FROM notification_outbox WHERE id=$1",
+    [approved.json().deliveryReference],
+  );
+  const message = decryptOutboxPayload({
+    ciphertext: outbox.rows[0].payload_ciphertext,
+    nonce: outbox.rows[0].payload_nonce,
+    authTag: outbox.rows[0].payload_auth_tag,
+  });
+  assert.equal(message.recipient, applicant.email);
+  assert.match(message.token, /^[0-9a-f]{64}$/);
+
+  const verified = await app.inject({
+    method: "POST",
+    url: "/v1/auth/email/verify",
+    payload: { token: message.token },
+  });
+  assert.equal(verified.statusCode, 200);
+  const activated = await pool.query("SELECT account_status,email_verified_at FROM users WHERE id=$1", [applicant.id]);
+  assert.equal(activated.rows[0].account_status, "ACTIVE");
+  assert.ok(activated.rows[0].email_verified_at);
+
+  const rejectedUser = await createUser(3);
+  const rejectedApplication = await pool.query(
+    "INSERT INTO registration_applications (user_id,country,status) VALUES ($1,'Puerto Rico','PENDING') RETURNING id",
+    [rejectedUser.id],
+  );
+  applicationIds.push(rejectedApplication.rows[0].id);
+  const rejected = await app.inject({
+    method: "POST",
+    url: "/v1/admin/registration-applications/" + rejectedApplication.rows[0].id + "/decision",
+    headers: { authorization: "Bearer " + token },
+    payload: { decision: "REJECTED", reason: "La solicitud no cumple los requisitos de validación." },
+  });
+  assert.equal(rejected.statusCode, 200);
+  const rejectedState = await pool.query(
+    "SELECT status,rejected_at,purge_after FROM registration_applications WHERE id=$1",
+    [rejectedApplication.rows[0].id],
+  );
+  assert.equal(rejectedState.rows[0].status, "REJECTED");
+  assert.equal(Math.round((rejectedState.rows[0].purge_after - rejectedState.rows[0].rejected_at) / 3_600_000), 72);
+  console.log("Platform decision tests passed: AP-only approval/rejection, active-club membership assignment, encrypted verification delivery, and email activation.");
+} finally {
+  if (outboxIds.length) await pool.query("DELETE FROM notification_outbox WHERE id=ANY($1::uuid[])", [outboxIds]).catch(() => undefined);
+  if (userIds.length) await pool.query("DELETE FROM platform_authority WHERE user_id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
+  if (applicationIds.length) await pool.query("DELETE FROM registration_applications WHERE id=ANY($1::uuid[])", [applicationIds]).catch(() => undefined);
+  if (userIds.length) await pool.query("DELETE FROM users WHERE id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
+  if (organizationIds.length) await pool.query("DELETE FROM organizations WHERE id=ANY($1::uuid[]) ORDER BY id DESC", [organizationIds]).catch(() => undefined);
+  await app.close();
+  await pool.end();
+}
