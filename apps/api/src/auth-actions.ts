@@ -68,9 +68,9 @@ export async function queueAuthAction(
   );
 
   const encrypted = encryptOutboxPayload({
+    ...input.context,
     recipient: input.recipient,
     token,
-    ...input.context,
   });
   const outbox = await client.query(
     "INSERT INTO notification_outbox (channel,template_key,payload_ciphertext,payload_nonce,payload_auth_tag) " +
