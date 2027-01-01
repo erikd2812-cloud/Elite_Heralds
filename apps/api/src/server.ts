@@ -5,6 +5,7 @@ import { checkDatabase, pool } from "./db.js";
 import { registerAuthRoutes } from "./auth.js";
 import { registerRegistrationRoutes } from "./registration-routes.js";
 import { registerAuthActionRoutes } from "./auth-action-routes.js";
+import { registerPlatformAdminRoutes } from "./platform-admin-routes.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -40,6 +41,7 @@ app.get("/ready", async (_request, reply) => {
 await registerAuthRoutes(app);
 await registerRegistrationRoutes(app);
 await registerAuthActionRoutes(app);
+await registerPlatformAdminRoutes(app);
 
 try {
   await app.listen({ host: config.HOST, port: config.PORT });
