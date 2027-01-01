@@ -79,6 +79,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
         run: node --import tsx apps/api/scripts/test-administrative-lifecycle.mjs
+      - name: Verify administrative API workflows and audit permissions
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
+        run: node --import tsx apps/api/scripts/test-administrative-routes.mjs
       - name: Verify organizational integrity constraints
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
