@@ -209,7 +209,7 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
         country: string | null; city: string | null; region: string | null; email: string;
       };
       const platformAuthority = await client.query("SELECT 1 FROM platform_authority WHERE user_id=$1", [request.user.sub]);
-      const isPlatformAdmin = platformAuthority.rowCount > 0;
+      const isPlatformAdmin = platformAuthority.rows.length > 0;
       const authorized = await canDecideProfileChange(client, request.user.sub, {
         id: user.user_id, category: user.category, country: user.country, city: user.city, region: user.region,
       });
