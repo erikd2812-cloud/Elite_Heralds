@@ -108,11 +108,24 @@ try {
     decision:"APPROVED",reason:"Suspensión aprobada tras revisión.",
   });
   assert.equal(suspended.statusCode,200,suspended.body);
-  const lifted=await inject("POST",`/v1/admin/suspension-reviews/${appointmentId}/lift`,apToken,{
-    reason:"Se levanta la suspensión y se inicia revisión del cargo.",
+  const firstAppeal=await inject("POST",`/v1/admin/appointments/${appointmentId}/review-appeals`,unionToken,{
+    reason:"Solicito revisar la suspensión por información adicional.",
   });
-  assert.equal(lifted.statusCode,200,lifted.body);
-  assert.equal(lifted.json().actingSuperiorAssigned,true);
+  assert.equal(firstAppeal.statusCode,201,firstAppeal.body);
+  const firstAppealRejected=await inject("POST",`/v1/admin/suspension-appeals/${firstAppeal.json().appealId}/decision`,apToken,{
+    decision:"REJECTED",reason:"La información adicional no cambia la decisión preventiva.",
+  });
+  assert.equal(firstAppealRejected.statusCode,200,firstAppealRejected.body);
+  const secondAppeal=await inject("POST",`/v1/admin/appointments/${appointmentId}/review-appeals`,unionToken,{
+    reason:"Presento una segunda solicitud de revisión con nuevos fundamentos.",
+  });
+  assert.equal(secondAppeal.statusCode,201,secondAppeal.body);
+  const appealApproved=await inject("POST",`/v1/admin/suspension-appeals/${secondAppeal.json().appealId}/decision`,apToken,{
+    decision:"APPROVED",reason:"Se admite la revisión y se traslada temporalmente la función.",
+  });
+  assert.equal(appealApproved.statusCode,200,appealApproved.body);
+  assert.equal(appealApproved.json().appointmentStatus,"IN_REVIEW");
+  assert.equal(appealApproved.json().actingSuperiorAssigned,true);
   const actingAccess=await pool.connect();
   try {
     assert.equal(await hasAdministrativeAccess(actingAccess,{
