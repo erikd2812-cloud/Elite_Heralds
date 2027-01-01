@@ -32,6 +32,7 @@ try {
   assert.equal(authority.rowCount, 1, "Exactly one platform authority must exist");
   const apId = authority.rows[0].user_id;
   const adminId = await makeUser("LifecycleAdmin", "4");
+  const superiorId = await makeUser("LifecycleSuperior", "7");
   const candidateId = await makeUser("LifecycleCandidate", "5");
 
   const division = (await client.query(
@@ -51,6 +52,10 @@ try {
     [association,`Z-${suffix}`],
   )).rows[0].id;
 
+  const superiorAppointment = (await client.query(
+    "INSERT INTO administrative_appointments(user_id,organization_id,administrative_role,status,approved_by_user_id,approved_at,effective_at) VALUES($1,$2,'DIVISION_ADMIN','ACTIVE',$3,now(),now()) RETURNING id",
+    [superiorId,division,apId],
+  )).rows[0].id;
   const appointment = (await client.query(
     "INSERT INTO administrative_appointments(user_id,organization_id,administrative_role,status,approved_by_user_id,approved_at,effective_at) VALUES($1,$2,'UNION_ADMIN','ACTIVE',$3,now(),now()) RETURNING id",
     [adminId,union,apId],
@@ -78,6 +83,12 @@ try {
 
   await client.query("UPDATE administrative_appointments SET status='IN_REVIEW' WHERE id=$1",[appointment]);
   assert.equal(await hasAdministrativeAccess(client,access),false,"Appointment under review must not regain permissions");
+  await client.query(
+    "INSERT INTO administrative_acting_delegations(suspended_appointment_id,acting_user_id,acting_appointment_id,organization_id,reason) VALUES($1,$2,$3,$4,'Superior temporarily assumes reviewed administrative functions')",
+    [appointment,superiorId,superiorAppointment,union],
+  );
+  const actingAccess={actorUserId:superiorId,organizationId:zone,domain:"ADMINISTRATION",mode:"WRITE"};
+  assert.equal(await hasAdministrativeAccess(client,actingAccess),true,"Immediate superior must temporarily inherit reviewed functions");
   const removal = (await client.query(
     "INSERT INTO administrative_appointment_removal_requests(appointment_id,requested_by_user_id,request_reason) VALUES($1,$2,'Lifecycle removal request after review') RETURNING id",
     [appointment,apId],
@@ -91,7 +102,9 @@ try {
     [removal,apId],
   );
   await client.query("UPDATE administrative_appointments SET status='ENDED',ended_at=now() WHERE id=$1",[appointment]);
+  await client.query("UPDATE administrative_acting_delegations SET status='ENDED',ended_at=now() WHERE suspended_appointment_id=$1",[appointment]);
   assert.equal(await hasAdministrativeAccess(client,access),false,"Ended appointment must remain unauthorized");
+  assert.equal(await hasAdministrativeAccess(client,actingAccess),false,"Acting authority must end with the reviewed appointment");
 
   const pendingUser = await makeUser("PendingCandidate","6");
   const pending = await client.query(
