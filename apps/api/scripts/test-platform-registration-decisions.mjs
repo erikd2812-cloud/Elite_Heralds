@@ -305,6 +305,7 @@ try {
   if (userIds.length) await pool.query("DELETE FROM platform_authority_history WHERE previous_user_id=ANY($1::uuid[]) OR new_user_id=ANY($1::uuid[]) OR transferred_by_user_id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
   if (applicationIds.length) await pool.query("DELETE FROM registration_applications WHERE id=ANY($1::uuid[])", [applicationIds]).catch(() => undefined);
   const disposableUserIds = userIds.filter(id => id !== successorId);
+  if (disposableUserIds.length) await pool.query("DELETE FROM administrative_appointments WHERE user_id=ANY($1::uuid[])", [disposableUserIds]).catch(() => undefined);
   if (disposableUserIds.length) await pool.query("DELETE FROM users WHERE id=ANY($1::uuid[])", [disposableUserIds]).catch(() => undefined);
   for (const organizationId of [...organizationIds].reverse()) {
     await pool.query("DELETE FROM organizations WHERE id=$1", [organizationId]).catch(() => undefined);
