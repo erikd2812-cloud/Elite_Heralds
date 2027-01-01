@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "./db.js";
 import { queueAuthAction, queueNotification } from "./auth-actions.js";
+import { recordAdministrativeAudit } from "./admin-security.js";
 
 const paramsSchema = z.object({ applicationId: z.uuid() });
 const transferSchema = z.object({ newAdministratorUserId: z.uuid(), reason: z.string().trim().min(10).max(2000) });
@@ -92,7 +93,7 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
         return reply.code(403).send({ message: "Solo la autoridad de la plataforma puede validar una organización provisional." });
       }
       const club = await client.query(
-        "SELECT id FROM organizations WHERE id=$1 AND organization_type='CLUB' AND status='PROVISIONAL' FOR UPDATE",
+        "SELECT id,parent_organization_id,city,region,status FROM organizations WHERE id=$1 AND organization_type='CLUB' AND status='PROVISIONAL' FOR UPDATE",
         [params.data.organizationId],
       );
       const zone = await client.query(
@@ -112,6 +113,14 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
         "WHERE organization_id=$1 AND resolution_status IN ('CANDIDATE_PROVISIONAL','PROVISIONAL_CREATED')",
         [params.data.organizationId],
       );
+      await recordAdministrativeAudit(client, {
+        actorUserId: request.user.sub,
+        organizationId: params.data.organizationId,
+        eventKey: "PROVISIONAL_CLUB_VALIDATED",
+        domain: "ORGANIZATIONS",
+        beforeState: { status: club.rows[0].status, parentOrganizationId: club.rows[0].parent_organization_id },
+        afterState: { status: "ACTIVE", parentOrganizationId: parsed.data.parentDistrictZoneId, city: parsed.data.city ?? club.rows[0].city, region: parsed.data.region ?? club.rows[0].region },
+      });
       await client.query("COMMIT");
       return reply.send({ status: "ACTIVE", organizationId: params.data.organizationId });
     } catch (error) {
@@ -160,6 +169,15 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
         "INSERT INTO platform_authority_history (previous_user_id,new_user_id,transferred_by_user_id,reason) VALUES ($1,$2,$3,$4)",
         [request.user.sub, parsed.data.newAdministratorUserId, request.user.sub, parsed.data.reason],
       );
+      await recordAdministrativeAudit(client, {
+        actorUserId: request.user.sub,
+        targetUserId: parsed.data.newAdministratorUserId,
+        eventKey: "PLATFORM_AUTHORITY_TRANSFERRED",
+        domain: "ADMINISTRATION",
+        reason: parsed.data.reason,
+        beforeState: { platformAuthorityUserId: request.user.sub },
+        afterState: { platformAuthorityUserId: parsed.data.newAdministratorUserId },
+      });
       const deliveryReference = await queueNotification(client, {
         userId: parsed.data.newAdministratorUserId,
         channel: "EMAIL",
@@ -252,6 +270,12 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
           "INSERT INTO registration_application_decisions (application_id,decision,decided_by_user_id,reason) VALUES ($1,'REJECTED',$2,$3)",
           [application.id, request.user.sub, parsed.data.reason],
         );
+        await recordAdministrativeAudit(client, {
+          actorUserId: request.user.sub, targetUserId: application.user_id,
+          eventKey: "REGISTRATION_APPLICATION_REJECTED", domain: "ADMINISTRATION",
+          reason: parsed.data.reason,
+          afterState: { applicationId: application.id, status: "REJECTED", purgeAfterHours: 72 },
+        });
         const queued = await queueNotification(client, {
           userId: application.user_id,
           channel: "EMAIL",
@@ -342,6 +366,11 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
         "INSERT INTO registration_application_decisions (application_id,decision,decided_by_user_id) VALUES ($1,'APPROVED',$2)",
         [application.id, request.user.sub],
       );
+      await recordAdministrativeAudit(client, {
+        actorUserId: request.user.sub, targetUserId: application.user_id,
+        eventKey: "REGISTRATION_APPLICATION_APPROVED", domain: "ADMINISTRATION",
+        afterState: { applicationId: application.id, status: "APPROVED_PENDING_EMAIL_VERIFICATION", organizationIds: selectedOrganizationIds },
+      });
       const queued = await queueAuthAction(client, {
         userId: application.user_id,
         purpose: "EMAIL_VERIFICATION",
