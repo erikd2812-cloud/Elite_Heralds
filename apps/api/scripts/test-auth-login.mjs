@@ -14,7 +14,7 @@ const userIds = [];
 async function createUser(index, status = "ACTIVE", fullName = "Login Test " + index, username = "login-" + index + "-" + suffix.slice(0, 8)) {
   const result = await pool.query(
     "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
-    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR',$5,CASE WHEN $5='ACTIVE' THEN now() ELSE NULL END) RETURNING id",
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR',$5,CASE WHEN $5::varchar='ACTIVE' THEN now() ELSE NULL::timestamptz END) RETURNING id",
     [fullName, username, "+1883" + index + suffix.slice(0, 8), "login-" + index + "-" + suffix + "@example.invalid", status],
   );
   const id = result.rows[0].id;
