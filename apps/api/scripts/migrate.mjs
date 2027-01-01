@@ -15,7 +15,7 @@ try {
       applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `);
-  const files = (await readdir(directory)).filter(name => /^\\d+_.+\\.sql$/.test(name)).sort();
+  const files = (await readdir(directory)).filter(name => /^\d+_.+\.sql$/.test(name)).sort();
   for (const file of files) {
     const alreadyApplied = await client.query(
       "SELECT 1 FROM schema_migrations WHERE version = $1",
