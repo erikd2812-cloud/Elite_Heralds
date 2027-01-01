@@ -10,7 +10,7 @@ const changeItemSchema = z.discriminatedUnion("field", [
   z.object({ field: z.literal("SEX"), value: z.enum(["M", "F"]) }),
   z.object({ field: z.literal("EMAIL"), value: z.email().max(254).transform(value => value.trim().toLowerCase()) }),
   z.object({ field: z.literal("PHONE"), value: z.string().trim().min(5).max(30) }),
-  z.object({ field: z.literal("PROFILE_PHOTO"), value: z.url().max(2048).nullable() }),
+  z.object({ field: z.literal("PROFILE_PHOTO"), value: z.url().refine(value => value.startsWith("https://")).max(2048).nullable() }),
   z.object({ field: z.literal("COUNTRY"), value: z.string().trim().min(2).max(100) }),
   z.object({ field: z.literal("CITY"), value: z.string().trim().min(2).max(100) }),
   z.object({ field: z.literal("REGION"), value: z.string().trim().min(2).max(100) }),
@@ -56,6 +56,7 @@ async function canDecideProfileChange(
 ): Promise<boolean> {
   const platform = await client.query("SELECT 1 FROM platform_authority WHERE user_id=$1", [actorId]);
   if (platform.rowCount) return true;
+  if (actorId === user.id) return false;
 
   if (user.category === "GUIA_MAYOR") {
     if (!user.city || !user.region) return false;
@@ -105,7 +106,8 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const user = await client.query("SELECT category FROM users WHERE id=$1 AND account_status='ACTIVE' FOR UPDATE", [request.user.sub]);
+      await client.query("SELECT sync_user_category($1)", [request.user.sub]);
+      const user = await client.query("SELECT category FROM users WHERE id=$1 AND account_status=$2 FOR UPDATE", [request.user.sub, "ACTIVE"]);
       if (!user.rowCount) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ message: "Cuenta no encontrada." });
