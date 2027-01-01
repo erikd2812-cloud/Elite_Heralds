@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "./db.js";
 import { queueAuthAction, queueNotification } from "./auth-actions.js";
+import { recordAdministrativeAudit } from "./admin-security.js";
 
 const changeItemSchema = z.discriminatedUnion("field", [
   z.object({ field: z.literal("FULL_NAME"), value: z.string().trim().min(3).max(160) }),
@@ -97,6 +98,33 @@ async function canDecideProfileChange(
     [actorId, club.rows[0].parent_organization_id],
   );
   return zoneAuthority.rowCount === 1;
+}
+
+
+async function currentProfileField(client: import("pg").PoolClient, userId: string, field: string): Promise<unknown> {
+  if (field === "CLUBS") {
+    const result = await client.query(
+      "SELECT COALESCE(array_agg(organization_id ORDER BY organization_id),'{}'::uuid[]) AS value FROM organization_memberships WHERE user_id=$1 AND status='ACTIVE' AND membership_type IN ('MEMBER','SERVES')",
+      [userId],
+    );
+    return result.rows[0].value;
+  }
+  const userFields: Record<string,string> = {
+    FULL_NAME:"full_name", USERNAME:"username", BIRTH_DATE:"birth_date",
+    SEX:"sex", EMAIL:"email", PHONE:"phone",
+  };
+  if (userFields[field]) {
+    const result=await client.query("SELECT "+userFields[field]+" AS value FROM users WHERE id=$1",[userId]);
+    return result.rows[0]?.value ?? null;
+  }
+  const profileFields: Record<string,string> = {
+    PROFILE_PHOTO:"profile_photo_url", COUNTRY:"country", CITY:"city", REGION:"region",
+  };
+  if (profileFields[field]) {
+    const result=await client.query("SELECT "+profileFields[field]+" AS value FROM user_profiles WHERE user_id=$1",[userId]);
+    return result.rows[0]?.value ?? null;
+  }
+  return null;
 }
 
 export async function registerProfileChangeRoutes(app: FastifyInstance): Promise<void> {
@@ -240,11 +268,18 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
       for (const item of items.rows as Array<{ id: string; field_key: string; requested_value: unknown }>) {
         const decision = decisions.get(item.id)!;
         const value = item.requested_value as any;
+        const beforeValue = await currentProfileField(client,user.user_id,item.field_key);
         if (decision.decision === "REJECTED") {
           await client.query(
             "UPDATE user_profile_change_items SET status='REJECTED',rejection_reason=$2,decided_by_user_id=$3,decided_at=now() WHERE id=$1",
             [item.id, decision.reason, request.user.sub],
           );
+          await recordAdministrativeAudit(client,{
+            actorUserId:request.user.sub,targetUserId:user.user_id,
+            eventKey:"PROFILE_CHANGE_FIELD_REJECTED",domain:"PERSONAL_DATA",reason:decision.reason,
+            beforeState:{field:item.field_key,currentValue:beforeValue,requestedValue:value},
+            afterState:{field:item.field_key,status:"REJECTED"},
+          });
           outcomes.push({ field: item.field_key, status: "REJECTED", reason: decision.reason });
           continue;
         }
@@ -267,6 +302,12 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
             "UPDATE user_profile_change_items SET status='APPROVED_PENDING_VERIFICATION',decided_by_user_id=$2,decided_at=now() WHERE id=$1",
             [item.id, request.user.sub],
           );
+          await recordAdministrativeAudit(client,{
+            actorUserId:request.user.sub,targetUserId:user.user_id,
+            eventKey:"PROFILE_EMAIL_CHANGE_APPROVED_PENDING_VERIFICATION",domain:"PERSONAL_DATA",
+            beforeState:{field:item.field_key,currentValue:beforeValue},
+            afterState:{field:item.field_key,pendingEmail:nextEmail,status:"APPROVED_PENDING_VERIFICATION"},
+          });
           outcomes.push({ field: item.field_key, status: "APPROVED_PENDING_VERIFICATION" });
           continue;
         }
@@ -337,6 +378,12 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
           "UPDATE user_profile_change_items SET status='APPROVED',decided_by_user_id=$2,decided_at=now() WHERE id=$1",
           [item.id, request.user.sub],
         );
+        await recordAdministrativeAudit(client,{
+          actorUserId:request.user.sub,targetUserId:user.user_id,
+          eventKey:"PROFILE_CHANGE_FIELD_APPROVED",domain:"PERSONAL_DATA",
+          beforeState:{field:item.field_key,value:beforeValue},
+          afterState:{field:item.field_key,value},
+        });
         outcomes.push({ field: item.field_key, status: "APPROVED" });
       }
 
