@@ -208,6 +208,8 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
         id: string; user_id: string; category: "CONQUISTADOR" | "GUIA_MAYOR";
         country: string | null; city: string | null; region: string | null; email: string;
       };
+      const platformAuthority = await client.query("SELECT 1 FROM platform_authority WHERE user_id=$1", [request.user.sub]);
+      const isPlatformAdmin = platformAuthority.rowCount > 0;
       const authorized = await canDecideProfileChange(client, request.user.sub, {
         id: user.user_id, category: user.category, country: user.country, city: user.city, region: user.region,
       });
@@ -224,6 +226,12 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
       if (items.rowCount !== itemIds.length) {
         await client.query("ROLLBACK");
         return reply.code(409).send({ message: "Uno o más campos ya fueron resueltos." });
+      }
+      if (!isPlatformAdmin && (items.rows as Array<{ field_key: string }>).some(item =>
+        !["PHONE", "PROFILE_PHOTO", "COUNTRY", "CITY", "REGION", "CLUBS"].includes(item.field_key)
+      )) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ message: "Los cambios de identidad, nacimiento, sexo, usuario y correo requieren intervención de la autoridad de la plataforma." });
       }
       const decisions = new Map(parsed.data.decisions.map(item => [item.itemId, item]));
       const outcomes = [];
