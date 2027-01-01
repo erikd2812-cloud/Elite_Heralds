@@ -55,7 +55,7 @@ export async function registerRegistrationRoutes(app: FastifyInstance): Promise<
       const result = await client.query(
         "SELECT a.user_id, a.status FROM registration_status_tokens t " +
         "JOIN registration_applications a ON a.id=t.application_id " +
-        "WHERE a.id=$1 AND t.token_hash=$2 AND t.expires_at > now() FOR UPDATE OF a",
+        "WHERE a.id=$1 AND t.token_hash=$2 AND (t.expires_at IS NULL OR t.expires_at > now()) FOR UPDATE OF a",
         [parsed.data.applicationReference, hashToken(parsed.data.statusToken)],
       );
       if (!result.rowCount) {
