@@ -158,6 +158,16 @@ try {
     decision:"REJECTED",reason:"La propuesta no cumple los criterios de designación.",
   });
   assert.equal(rejection.statusCode,200,rejection.body);
+  const revoked=await inject("POST",`/v1/admin/permission-grants/${associationGrant.json().grantId}/revoke`,apToken,{
+    reason:"Revocación de permiso por cambio de alcance.",
+  });
+  assert.equal(revoked.statusCode,200,revoked.body);
+  const revokedClient=await pool.connect();
+  try {
+    assert.equal(await hasAdministrativeAccess(revokedClient,{
+      actorUserId:associationCandidateId,organizationId:zone,domain:"ADMINISTRATION",mode:"WRITE",
+    }),false,"A revoked grant must immediately deny access.");
+  } finally { revokedClient.release(); }
 
   const audit=await inject("GET",`/v1/admin/audit?organizationId=${union}`,apToken);
   assert.equal(audit.statusCode,200,audit.body);
