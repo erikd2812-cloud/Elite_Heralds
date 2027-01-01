@@ -47,6 +47,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
         run: node apps/api/scripts/verify-schema.mjs
+      - name: Verify encrypted auth action delivery
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
+        run: node --import tsx apps/api/scripts/test-auth-actions.mjs
       - name: Verify platform authority and transfer safeguards
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
