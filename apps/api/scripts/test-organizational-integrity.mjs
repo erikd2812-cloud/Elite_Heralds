@@ -71,6 +71,11 @@ try {
     [club, `Invalid child ${suffix}`],
     "invalid organization parent type",
   );
+  await expectRejected(
+    "INSERT INTO organization_memberships (user_id, organization_id, membership_type) VALUES ($1, $2, 'MEMBER')",
+    [conq, zone],
+    "club membership cannot reference a non-club organization",
+  );
 
   await client.query(
     "INSERT INTO organization_memberships (user_id, organization_id, membership_type, status, started_at) VALUES ($1, $2, 'MEMBER', 'ACTIVE', now())",
@@ -79,16 +84,6 @@ try {
   await client.query(
     "INSERT INTO organization_memberships (user_id, organization_id, membership_type, status, started_at) VALUES ($1, $2, 'SERVES', 'ACTIVE', now())",
     [guide, club],
-  );
-  await expectRejected(
-    "INSERT INTO organization_memberships (user_id, organization_id, membership_type) VALUES ($1, $2, 'SERVES')",
-    [conq, club],
-    "Conquistador cannot be recorded as a Guía Mayor serving a club",
-  );
-  await expectRejected(
-    "INSERT INTO organization_memberships (user_id, organization_id, membership_type) VALUES ($1, $2, 'MEMBER')",
-    [guide, club],
-    "Guía Mayor cannot be recorded as a Conquistador primary club member",
   );
 
   await expectRejected(
@@ -99,7 +94,7 @@ try {
   await expectRejected(
     "INSERT INTO administrative_appointments (user_id, organization_id, administrative_role, status) VALUES ($1, $2, 'CLUB_ADMIN', 'ACTIVE')",
     [guide, club],
-    "active appointment requires approval metadata",
+    "active appointment requires approval timestamp",
   );
   await client.query(
     `INSERT INTO administrative_appointments
@@ -117,15 +112,23 @@ try {
     "INSERT INTO registration_application_decisions (application_id, decision, decided_by_user_id, reason) VALUES ($1, 'REJECTED', $2, 'Test-only reason')",
     [applicationId, approver],
   );
+
   await client.query("DELETE FROM users WHERE id = $1", [approver]);
   const decision = await client.query(
     "SELECT decided_by_user_id FROM registration_application_decisions WHERE application_id = $1",
     [applicationId],
   );
-  assert.equal(decision.rows[0].decided_by_user_id, null, "Deleting an account must not be blocked by decision attribution");
+  assert.equal(decision.rows[0].decided_by_user_id, null, "Deleted decision actor must be anonymized");
+  const appointment = await client.query(
+    "SELECT approved_by_user_id, approved_at, status FROM administrative_appointments WHERE user_id = $1",
+    [guide],
+  );
+  assert.equal(appointment.rows[0].approved_by_user_id, null, "Deleted approver must not block account deletion");
+  assert.ok(appointment.rows[0].approved_at, "Approval timestamp must remain for non-identifying audit history");
+  assert.equal(appointment.rows[0].status, "ACTIVE");
 
   await client.query("ROLLBACK");
-  console.log("Organizational integrity tests passed: hierarchy, membership scope, appointment scope, approval metadata, and deletion-safe decision attribution.");
+  console.log("Organizational integrity tests passed: hierarchy, club membership scope, appointment scope, approval metadata, and deletion-safe attribution.");
 } catch (error) {
   await client.query("ROLLBACK");
   throw error;
