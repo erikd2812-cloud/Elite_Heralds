@@ -9,7 +9,6 @@ DECLARE
   parent_type VARCHAR(24);
   creates_cycle BOOLEAN;
 BEGIN
-  -- Serialize hierarchy changes so concurrent re-parenting cannot create a cycle.
   PERFORM pg_advisory_xact_lock(741902632);
 
   IF NEW.parent_organization_id IS NULL THEN
@@ -67,29 +66,18 @@ RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
-  member_category VARCHAR(20);
   org_type VARCHAR(24);
 BEGIN
-  SELECT category INTO member_category FROM users WHERE id = NEW.user_id;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'Membership user does not exist';
-  END IF;
+  SELECT organization_type INTO org_type
+    FROM organizations
+   WHERE id = NEW.organization_id;
 
-  SELECT organization_type INTO org_type FROM organizations WHERE id = NEW.organization_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Membership organization does not exist';
   END IF;
 
   IF org_type <> 'CLUB' THEN
     RAISE EXCEPTION 'Club membership and service records must reference a club';
-  END IF;
-
-  IF NEW.membership_type = 'MEMBER' AND member_category <> 'CONQUISTADOR' THEN
-    RAISE EXCEPTION 'Primary club membership is reserved for Conquistadores';
-  END IF;
-
-  IF NEW.membership_type = 'SERVES' AND member_category <> 'GUIA_MAYOR' THEN
-    RAISE EXCEPTION 'Club service membership is reserved for Guías Mayores';
   END IF;
 
   RETURN NEW;
@@ -101,6 +89,37 @@ CREATE TRIGGER organization_memberships_scope_guard
 BEFORE INSERT OR UPDATE OF user_id, organization_id, membership_type
 ON organization_memberships
 FOR EACH ROW EXECUTE FUNCTION validate_membership_scope();
+
+-- A deleted user must not be retained indirectly by a decision or appointment attribution.
+ALTER TABLE registration_application_decisions
+  ALTER COLUMN decided_by_user_id DROP NOT NULL;
+
+ALTER TABLE registration_application_decisions
+  DROP CONSTRAINT IF EXISTS registration_application_decisions_decided_by_user_id_fkey;
+
+ALTER TABLE registration_application_decisions
+  ADD CONSTRAINT registration_application_decisions_decided_by_user_id_fkey
+  FOREIGN KEY (decided_by_user_id) REFERENCES users(id) ON DELETE SET NULL;
+
+DO $$
+DECLARE
+  existing_check RECORD;
+BEGIN
+  FOR existing_check IN
+    SELECT conname
+      FROM pg_constraint
+     WHERE conrelid = 'administrative_appointments'::regclass
+       AND contype = 'c'
+       AND pg_get_constraintdef(oid) LIKE '%approved_at IS NULL%'
+  LOOP
+    EXECUTE format('ALTER TABLE administrative_appointments DROP CONSTRAINT %I', existing_check.conname);
+  END LOOP;
+END;
+$$;
+
+ALTER TABLE administrative_appointments
+  ADD CONSTRAINT administrative_appointments_active_requires_approval_time
+  CHECK (status <> 'ACTIVE' OR approved_at IS NOT NULL);
 
 CREATE OR REPLACE FUNCTION validate_appointment_scope()
 RETURNS TRIGGER
@@ -128,8 +147,8 @@ BEGIN
       NEW.administrative_role, org_type;
   END IF;
 
-  IF NEW.status = 'ACTIVE' AND (NEW.approved_by_user_id IS NULL OR NEW.approved_at IS NULL) THEN
-    RAISE EXCEPTION 'An active appointment must have an approving authority and approval timestamp';
+  IF NEW.status = 'ACTIVE' AND NEW.approved_at IS NULL THEN
+    RAISE EXCEPTION 'An active appointment must have an approval timestamp';
   END IF;
 
   RETURN NEW;
@@ -142,17 +161,5 @@ BEFORE INSERT OR UPDATE OF organization_id, administrative_role, status, approve
 ON administrative_appointments
 FOR EACH ROW EXECUTE FUNCTION validate_appointment_scope();
 
--- A deleted user must not be retained indirectly by a decision record.
-ALTER TABLE registration_application_decisions
-  ALTER COLUMN decided_by_user_id DROP NOT NULL;
-
-ALTER TABLE registration_application_decisions
-  DROP CONSTRAINT IF EXISTS registration_application_decisions_decided_by_user_id_fkey;
-
-ALTER TABLE registration_application_decisions
-  ADD CONSTRAINT registration_application_decisions_decided_by_user_id_fkey
-  FOREIGN KEY (decided_by_user_id) REFERENCES users(id) ON DELETE SET NULL;
-
--- Prevent duplicate declarations of the same club within one application.
 CREATE UNIQUE INDEX IF NOT EXISTS registration_club_declarations_unique_name
   ON registration_club_declarations (application_id, lower(trim(declared_club_name)));
