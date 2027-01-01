@@ -78,6 +78,8 @@ try {
 
   const authColumns = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name = ANY($2::text[])", ["users", ["email_verified_at"]]);
   if (authColumns.rowCount !== 1) throw new Error("Verified-email account state column is missing.");
+  const outboxColumns = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name = ANY($2::text[])", ["notification_outbox", ["user_id"]]);
+  if (outboxColumns.rowCount !== 1) throw new Error("Notification outbox account-retention column is missing.");
 
   console.log("Verified migration files and SHA-256 checksums:", actual);
   console.log("Core database tables:", tables.rows[0]);
