@@ -10,7 +10,7 @@ const changeItemSchema = z.discriminatedUnion("field", [
   z.object({ field: z.literal("SEX"), value: z.enum(["M", "F"]) }),
   z.object({ field: z.literal("EMAIL"), value: z.email().max(254).transform(value => value.trim().toLowerCase()) }),
   z.object({ field: z.literal("PHONE"), value: z.string().trim().min(5).max(30) }),
-  z.object({ field: z.literal("PROFILE_PHOTO"), value: z.url().refine(value => value.startsWith("https://")).max(2048).nullable() }),
+  z.object({ field: z.literal("PROFILE_PHOTO"), value: z.url().max(2048).refine(value => value.startsWith("https://")).nullable() }),
   z.object({ field: z.literal("COUNTRY"), value: z.string().trim().min(2).max(100) }),
   z.object({ field: z.literal("CITY"), value: z.string().trim().min(2).max(100) }),
   z.object({ field: z.literal("REGION"), value: z.string().trim().min(2).max(100) }),
