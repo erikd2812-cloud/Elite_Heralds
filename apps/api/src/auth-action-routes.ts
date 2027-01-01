@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import argon2 from "argon2";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { pool } from "./db.js";
@@ -103,7 +104,7 @@ export async function registerAuthActionRoutes(app: FastifyInstance): Promise<vo
         await client.query("ROLLBACK");
         return reply.code(404).send({ message: "Enlace de recuperación inválido o vencido." });
       }
-      const passwordHash = await (await import("argon2")).default.hash(parsed.data.password, { type: (await import("argon2")).default.argon2id });
+      const passwordHash = await argon2.hash(parsed.data.password, { type: argon2.argon2id });
       await client.query(
         "UPDATE user_credentials SET password_hash=$2,updated_at=now() WHERE user_id=$1",
         [action.rows[0].user_id, passwordHash],
