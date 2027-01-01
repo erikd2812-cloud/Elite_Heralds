@@ -55,8 +55,8 @@ try {
   if (duplicate.rowCount) throw new Error("One of the supplied identity fields is already registered.");
 
   const user = await client.query(
-    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status) " +
-    "VALUES ($1,$2,$3,$4,$5,$6,'GUIA_MAYOR','ACTIVE') RETURNING id",
+    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
+    "VALUES ($1,$2,$3,$4,$5,$6,'GUIA_MAYOR','ACTIVE',now()) RETURNING id",
     [fullName, username, birthDate, phone, email, sex],
   );
   const userId = user.rows[0].id;
