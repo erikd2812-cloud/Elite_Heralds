@@ -150,6 +150,10 @@ export async function registerAdministrativeRoutes(app: FastifyInstance): Promis
         "UPDATE administrative_appointments SET status='ACTIVE',approved_by_user_id=$2,approved_at=now(),effective_at=now() WHERE id=$1",
         [params.data.appointmentId,request.user.sub],
       );
+      await client.query(
+        "INSERT INTO administrative_appointment_proposal_decisions(appointment_id,decision,decided_by_user_id,reason) VALUES($1,'APPROVED',$2,'Aprobación final del Administrador de la Plataforma.')",
+        [params.data.appointmentId,request.user.sub],
+      );
       await recordAdministrativeAudit(client, {
         actorUserId: request.user.sub, targetUserId: result.rows[0].user_id,
         organizationId: result.rows[0].organization_id, eventKey: "ADMIN_APPOINTMENT_APPROVED",
@@ -375,6 +379,10 @@ export async function registerAdministrativeRoutes(app: FastifyInstance): Promis
       const item=row.rows[0];
       if (parsed.data.decision==="APPROVED") {
         await client.query("UPDATE administrative_appointments SET status='ENDED',ended_at=now() WHERE id=$1",[params.data.appointmentId]);
+        await client.query(
+          "UPDATE administrative_acting_delegations SET status='ENDED',ended_at=now() WHERE suspended_appointment_id=$1 AND status='ACTIVE'",
+          [params.data.appointmentId],
+        );
       }
       await client.query(
         "UPDATE administrative_appointment_removal_requests SET status=$2,decided_by_user_id=$3,decision_reason=$4,decided_at=now() WHERE id=$1",
@@ -565,6 +573,65 @@ export async function registerAdministrativeRoutes(app: FastifyInstance): Promis
     } catch(error) {
       request.log.error(error);
       return reply.code(503).send({message:"No fue posible consultar la auditoría."});
+    } finally { client.release(); }
+  });
+
+  app.post("/v1/admin/appointments/:appointmentId/decision", { preHandler: [app.authenticate] }, async (request, reply) => {
+    const params=idParams.safeParse(request.params);
+    const parsed=z.object({
+      decision:z.enum(["APPROVED","REJECTED"]),
+      reason:z.string().trim().min(10).max(2000),
+    }).safeParse(request.body);
+    if (!params.success || !parsed.success) return reply.code(400).send({message:"La decisión de la propuesta requiere un motivo válido."});
+    const client=await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (!await isPlatformAuthority(client,request.user.sub)) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({message:"Solo el Administrador de la Plataforma puede resolver propuestas de cargos."});
+      }
+      const proposal=await client.query(
+        "SELECT a.user_id,a.organization_id,a.administrative_role,a.status,u.account_status,u.category FROM administrative_appointments a JOIN users u ON u.id=a.user_id WHERE a.id=$1 FOR UPDATE OF a,u",
+        [params.data.appointmentId],
+      );
+      if (!proposal.rowCount || proposal.rows[0].status!=="PENDING_APPROVAL") {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({message:"La propuesta no existe o ya fue resuelta."});
+      }
+      const item=proposal.rows[0];
+      if (parsed.data.decision==="APPROVED") {
+        if (item.account_status!=="ACTIVE" || item.category!=="GUIA_MAYOR") {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({message:"El candidato ya no cumple los requisitos de cuenta activa y Guía Mayor."});
+        }
+        await client.query(
+          "UPDATE administrative_appointments SET status='ACTIVE',approved_by_user_id=$2,approved_at=now(),effective_at=now() WHERE id=$1",
+          [params.data.appointmentId,request.user.sub],
+        );
+      } else {
+        await client.query(
+          "UPDATE administrative_appointments SET status='ENDED',ended_at=now() WHERE id=$1",
+          [params.data.appointmentId],
+        );
+      }
+      await client.query(
+        "INSERT INTO administrative_appointment_proposal_decisions(appointment_id,decision,decided_by_user_id,reason) VALUES($1,$2,$3,$4)",
+        [params.data.appointmentId,parsed.data.decision,request.user.sub,parsed.data.reason],
+      );
+      await recordAdministrativeAudit(client,{
+        actorUserId:request.user.sub,targetUserId:item.user_id,organizationId:item.organization_id,
+        eventKey:parsed.data.decision==="APPROVED"?"ADMIN_APPOINTMENT_APPROVED":"ADMIN_APPOINTMENT_REJECTED",
+        domain:"ADMINISTRATION",reason:parsed.data.reason,
+        beforeState:{status:"PENDING_APPROVAL",role:item.administrative_role},
+        afterState:{status:parsed.data.decision==="APPROVED"?"ACTIVE":"REJECTED"},
+      });
+      await notifyUser(client,item.user_id,"ADMIN_APPOINTMENT_PROPOSAL_RESOLVED",{decision:parsed.data.decision,role:item.administrative_role,reason:parsed.data.reason});
+      await client.query("COMMIT");
+      return reply.send({status:parsed.data.decision});
+    } catch(error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(409).send({message:"No fue posible resolver la propuesta de cargo."});
     } finally { client.release(); }
   });
 
