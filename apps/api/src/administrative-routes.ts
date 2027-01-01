@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { pool } from "./db.js";
 import { queueNotification } from "./auth-actions.js";
-import { recordAdministrativeAudit } from "./admin-security.js";
+import { hasAdministrativeAccess, recordAdministrativeAudit } from "./admin-security.js";
 
 const appointmentProposalSchema = z.object({
   userId: z.uuid(),
@@ -506,6 +506,59 @@ export async function registerAdministrativeRoutes(app: FastifyInstance): Promis
       await client.query("ROLLBACK");
       request.log.error(error);
       return reply.code(409).send({message:"No fue posible resolver el cargo en revisión."});
+    } finally { client.release(); }
+  });
+
+  app.get("/v1/admin/audit", { preHandler: [app.authenticate] }, async (request, reply) => {
+    const parsed=z.object({
+      organizationId:z.uuid().optional(),
+      targetUserId:z.uuid().optional(),
+      beforeId:z.coerce.number().int().positive().optional(),
+      limit:z.coerce.number().int().min(1).max(100).default(50),
+    }).safeParse(request.query);
+    if (!parsed.success) return reply.code(400).send({message:"Los filtros de auditoría no son válidos."});
+    const client=await pool.connect();
+    try {
+      const platform=await isPlatformAuthority(client,request.user.sub);
+      if (!platform) {
+        if (!parsed.data.organizationId) {
+          return reply.code(403).send({message:"La consulta de auditoría requiere un ámbito organizativo autorizado."});
+        }
+        const allowed=await hasAdministrativeAccess(client,{
+          actorUserId:request.user.sub,
+          organizationId:parsed.data.organizationId,
+          domain:"ADMINISTRATION",
+          mode:"READ",
+        });
+        if (!allowed) return reply.code(403).send({message:"No tienes permiso de lectura de auditoría en ese ámbito."});
+      }
+      const result=await client.query(
+        `WITH RECURSIVE visible_organizations(id) AS (
+           SELECT id FROM organizations WHERE id=$1
+           UNION ALL
+           SELECT child.id FROM organizations child
+           JOIN visible_organizations parent ON child.parent_organization_id=parent.id
+         )
+         SELECT e.id,e.actor_user_id,actor.full_name AS actor_name,
+                e.target_user_id,target.full_name AS target_name,
+                e.organization_id,o.name AS organization_name,
+                e.event_key,e.permission_domain,e.reason,
+                e.before_state,e.after_state,e.occurred_at
+           FROM administrative_audit_events e
+           LEFT JOIN users actor ON actor.id=e.actor_user_id
+           LEFT JOIN users target ON target.id=e.target_user_id
+           LEFT JOIN organizations o ON o.id=e.organization_id
+          WHERE ($1::uuid IS NULL OR e.organization_id IN (SELECT id FROM visible_organizations))
+            AND ($2::uuid IS NULL OR e.target_user_id=$2)
+            AND ($3::bigint IS NULL OR e.id<$3)
+          ORDER BY e.id DESC
+          LIMIT $4`,
+        [parsed.data.organizationId ?? null,parsed.data.targetUserId ?? null,parsed.data.beforeId ?? null,parsed.data.limit],
+      );
+      return reply.send({items:result.rows,nextBeforeId:result.rows.length===parsed.data.limit?result.rows[result.rows.length-1].id:null});
+    } catch(error) {
+      request.log.error(error);
+      return reply.code(503).send({message:"No fue posible consultar la auditoría."});
     } finally { client.release(); }
   });
 
