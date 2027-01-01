@@ -48,16 +48,17 @@ async function canDecideRegistration(
     return authority.rowCount === 1;
   }
 
-  if (declarations.length !== 1 || !declarations[0].organization_id) return false;
+  const declaration = declarations[0];
+  if (declarations.length !== 1 || !declaration?.organization_id) return false;
   const club = await client.query(
     "SELECT parent_organization_id FROM organizations WHERE id=$1 AND organization_type='CLUB' AND status='ACTIVE'",
-    [declarations[0].organization_id],
+    [declaration.organization_id],
   );
   if (!club.rowCount) return false;
   const clubAuthorities = await client.query(
     "SELECT user_id FROM administrative_appointments WHERE organization_id=$1 AND status='ACTIVE' " +
     "AND administrative_role IN ('CLUB_ADMIN','CLUB_SECONDARY_AUTHORITY')",
-    [declarations[0].organization_id],
+    [declaration.organization_id],
   );
   if (clubAuthorities.rowCount) {
     return clubAuthorities.rows.some(row => row.user_id === actorId);
