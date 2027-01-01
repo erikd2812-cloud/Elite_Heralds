@@ -111,6 +111,7 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
         [request.user.sub, parsed.data.newAdministratorUserId, request.user.sub, parsed.data.reason],
       );
       const deliveryReference = await queueNotification(client, {
+        userId: parsed.data.newAdministratorUserId,
         channel: "EMAIL",
         templateKey: "PLATFORM_AUTHORITY_TRANSFERRED",
         payload: { recipient: successor.rows[0].email, reason: parsed.data.reason, product: "ELITE HERALDS" },
@@ -202,6 +203,7 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
           [application.id, request.user.sub, parsed.data.reason],
         );
         const queued = await queueNotification(client, {
+          userId: application.user_id,
           channel: "EMAIL",
           templateKey: "REGISTRATION_REJECTED",
           payload: { recipient: application.email, reason: parsed.data.reason, applicationReference: application.id, product: "ELITE HERALDS" },
