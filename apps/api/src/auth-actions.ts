@@ -81,3 +81,23 @@ export async function queueAuthAction(
   if (!outboxId) throw new Error("Notification outbox insert did not return an ID.");
   return { outboxId };
 }
+
+
+export async function queueNotification(
+  client: PoolClient,
+  input: {
+    channel: DeliveryChannel;
+    templateKey: string;
+    payload: Record<string, unknown>;
+  },
+): Promise<string> {
+  const encrypted = encryptOutboxPayload(input.payload);
+  const result = await client.query(
+    "INSERT INTO notification_outbox (channel,template_key,payload_ciphertext,payload_nonce,payload_auth_tag) " +
+    "VALUES ($1,$2,$3,$4,$5) RETURNING id",
+    [input.channel, input.templateKey, encrypted.ciphertext, encrypted.nonce, encrypted.authTag],
+  );
+  const id = result.rows[0]?.id;
+  if (!id) throw new Error("Notification outbox insert did not return an ID.");
+  return id;
+}
