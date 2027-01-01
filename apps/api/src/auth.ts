@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import argon2 from "argon2";
 import { z } from "zod";
 import { pool } from "./db.js";
+import { resolveClubDeclaration } from "./registration-organizations.js";
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(3).max(160),
@@ -43,7 +44,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     if (!parsed.success) return reply.code(400).send({ message: "Datos de registro inválidos.", issues: parsed.error.issues });
     const data = parsed.data;
     const age = ageAt(data.birthDate);
-    if (age < 10) return reply.code(400).send({ message: "La edad mínima para registrarse es 10 años." });
+    if (age < 10 || age > 120) {
+      return reply.code(400).send({ message: "La edad debe estar entre 10 y 120 años." });
+    }
 
     const isGuide = age >= 16;
     const clubs = isGuide ? (data.clubsServed ?? []) : (data.clubName ? [data.clubName] : []);
@@ -54,13 +57,19 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ message: "Para Conquistadores debes indicar el Club y su lugar de residencia." });
     }
 
+    const uniqueClubNames = new Set(clubs.map(name => name.trim().toLocaleLowerCase("en-US")));
+    if (uniqueClubNames.size !== clubs.length) {
+      return reply.code(400).send({ message: "No puedes declarar el mismo Club más de una vez." });
+    }
+
     const category = isGuide ? "GUIA_MAYOR" : "CONQUISTADOR";
+    const normalizedEmail = data.email.trim().toLowerCase();
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
       const duplicate = await client.query(
         "SELECT id FROM users WHERE lower(email)=lower($1) OR phone=$2 OR lower(username)=lower($3) LIMIT 1",
-        [data.email, data.phone, data.username],
+        [normalizedEmail, data.phone, data.username],
       );
       if (duplicate.rowCount) {
         await client.query("ROLLBACK");
@@ -70,7 +79,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         `INSERT INTO users (full_name, username, birth_date, phone, email, sex, category, account_status)
          VALUES ($1,$2,$3,$4,$5,$6,$7,'PENDING')
          RETURNING id`,
-        [data.fullName, data.username, data.birthDate, data.phone, data.email, data.sex, category],
+        [data.fullName, data.username, data.birthDate, data.phone, normalizedEmail, data.sex, category],
       );
       const userId = userResult.rows[0].id as string;
       await client.query(
@@ -97,18 +106,32 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         ],
       );
       const applicationId = applicationResult.rows[0].id as string;
+
       for (const clubName of clubs) {
-        await client.query(
-          `INSERT INTO registration_club_declarations
-            (application_id, declared_club_name, declared_club_location)
-           VALUES ($1,$2,$3)`,
-          [applicationId, clubName, isGuide ? null : data.clubLocation!],
+        await resolveClubDeclaration(
+          client,
+          applicationId,
+          clubName,
+          data.country,
+          isGuide ? null : data.clubLocation!,
         );
       }
+
       await client.query("COMMIT");
-      return reply.code(201).send({ status: "PENDING", message: "Solicitud de registro enviada para revisión." });
+      return reply.code(201).send({
+        status: "PENDING",
+        message: "Solicitud de registro enviada para revisión.",
+      });
     } catch (error) {
       await client.query("ROLLBACK");
+      const databaseError = error as { code?: string; constraint?: string };
+      if (databaseError.code === "23505") {
+        return reply.code(409).send({
+          message: databaseError.constraint === "registration_club_declarations_unique_name"
+            ? "La solicitud contiene declaraciones de Club duplicadas."
+            : "El correo, teléfono, usuario o una declaración ya está registrada.",
+        });
+      }
       request.log.error(error);
       return reply.code(500).send({ message: "No fue posible completar el registro." });
     } finally {
