@@ -147,8 +147,8 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
           templateKey: "REGISTRATION_REJECTED",
           payload: { recipient: application.email, reason: parsed.data.reason, applicationReference: application.id, product: "ELITE HERALDS" },
         });
+        await client.query("COMMIT");
         return reply.send({ status: "REJECTED", purgeAfterHours: 72, deliveryQueued: true, deliveryReference: queued });
-        return reply.send({ status: "REJECTED", purgeAfterHours: 72 });
       }
 
       if (application.category === "GUIA_MAYOR" && (!application.residence_city || !application.residence_region)) {
