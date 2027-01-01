@@ -18,7 +18,7 @@ const outboxIds = [];
 async function createUser(label) {
   const result = await pool.query(
     "INSERT INTO users(full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) VALUES($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE',now()) RETURNING id",
-    [label, label.toLowerCase()+"-"+suffix.slice(0,8), "+1"+suffix.slice(0,10), label.toLowerCase()+"-"+suffix+"@example.invalid"],
+    [label, label.toLowerCase()+"-"+suffix.slice(0,8), "+1"+suffix.slice(0,8)+String(userIds.length).padStart(2,"0"), label.toLowerCase()+"-"+suffix+"@example.invalid"],
   );
   userIds.push(result.rows[0].id);
   return result.rows[0].id;
@@ -69,10 +69,13 @@ try {
   });
   assert.equal(proposed.statusCode,201,proposed.body);
   const appointmentId=proposed.json().appointmentId;
-  const pendingAccess=await hasAdministrativeAccess(await pool.connect(),{
-    actorUserId:unionCandidateId,organizationId:union,domain:"ADMINISTRATION",mode:"WRITE",
-  }).catch(()=>false);
-  assert.equal(pendingAccess,false,"A pending appointment must not grant access.");
+  const pendingClient=await pool.connect();
+  try {
+    const pendingAccess=await hasAdministrativeAccess(pendingClient,{
+      actorUserId:unionCandidateId,organizationId:union,domain:"ADMINISTRATION",mode:"WRITE",
+    });
+    assert.equal(pendingAccess,false,"A pending appointment must not grant access.");
+  } finally { pendingClient.release(); }
 
   const approved=await inject("POST",`/v1/admin/appointments/${appointmentId}/decision`,apToken,{
     decision:"APPROVED",reason:"Nombramiento aprobado por la autoridad.",
@@ -94,10 +97,13 @@ try {
     reason:"Solicitud preventiva por revisión institucional.",
   });
   assert.equal(suspension.statusCode,201,suspension.body);
-  const deniedDuringReview=await hasAdministrativeAccess(await pool.connect(),{
-    actorUserId:unionCandidateId,organizationId:union,domain:"ADMINISTRATION",mode:"WRITE",
-  }).catch(()=>false);
-  assert.equal(deniedDuringReview,false,"Pending suspension must block administrative writes.");
+  const deniedClient=await pool.connect();
+  try {
+    const deniedDuringReview=await hasAdministrativeAccess(deniedClient,{
+      actorUserId:unionCandidateId,organizationId:union,domain:"ADMINISTRATION",mode:"WRITE",
+    });
+    assert.equal(deniedDuringReview,false,"Pending suspension must block administrative writes.");
+  } finally { deniedClient.release(); }
   const suspended=await inject("POST",`/v1/admin/suspension-reviews/${appointmentId}/decision`,apToken,{
     decision:"APPROVED",reason:"Suspensión aprobada tras revisión.",
   });
