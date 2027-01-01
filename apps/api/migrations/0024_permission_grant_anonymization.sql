@@ -22,6 +22,9 @@ ALTER TABLE administrative_permission_grants
 
 CREATE OR REPLACE FUNCTION validate_administrative_permission_grant()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+  active_role VARCHAR(32);
+  target_org_type VARCHAR(24);
 BEGIN
   IF NEW.revoked_at IS NOT NULL THEN
     RETURN NEW;
@@ -46,22 +49,28 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  IF NEW.revoked_at IS NOT NULL THEN
-    RETURN NEW;
-  END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM organizations
-     WHERE id=NEW.organization_id AND status='ACTIVE'
-  ) THEN
+  SELECT organization_type INTO target_org_type
+    FROM organizations WHERE id=NEW.organization_id AND status='ACTIVE';
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Permission scope must be an active organization';
   END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM administrative_appointments
-     WHERE user_id=NEW.administrator_user_id
-       AND organization_id=NEW.organization_id
-       AND status='ACTIVE'
-  ) THEN
+  SELECT administrative_role INTO active_role
+    FROM administrative_appointments
+   WHERE user_id=NEW.administrator_user_id
+     AND organization_id=NEW.organization_id
+     AND status='ACTIVE'
+   LIMIT 1;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'Permission recipient must hold an active appointment in the exact scope';
+  END IF;
+  IF NOT (
+    (active_role='DIVISION_ADMIN' AND target_org_type='DIVISION') OR
+    (active_role='UNION_ADMIN' AND target_org_type='UNION') OR
+    (active_role='ASSOCIATION_ADMIN' AND target_org_type IN ('ASSOCIATION','MISSION','DELEGATION')) OR
+    (active_role='DISTRICT_ZONE_ADMIN' AND target_org_type='DISTRICT_ZONE') OR
+    (active_role IN ('CLUB_ADMIN','CLUB_SECONDARY_AUTHORITY') AND target_org_type='CLUB')
+  ) THEN
+    RAISE EXCEPTION 'Permission scope is incompatible with the administrator appointment';
   END IF;
   IF NEW.granted_by_user_id IS NULL OR NOT EXISTS (
     SELECT 1 FROM platform_authority WHERE user_id=NEW.granted_by_user_id
