@@ -158,6 +158,10 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
 
       const assignments = new Map((parsed.data.organizationAssignments ?? []).map(item => [item.declarationId, item.organizationId]));
       const declarationIds = new Set((declarations.rows as Array<{ id: string }>).map(item => item.id));
+      if (assignments.size !== (parsed.data.organizationAssignments?.length ?? 0)) {
+        await client.query("ROLLBACK");
+        return reply.code(400).send({ message: "No se permiten asignaciones de Club duplicadas." });
+      }
       if ([...assignments.keys()].some(id => !declarationIds.has(id)) || (assignments.size > 0 && assignments.size !== declarations.rowCount)) {
         await client.query("ROLLBACK");
         return reply.code(400).send({ message: "Debes resolver todas las declaraciones de Club o no enviar asignaciones manuales." });
