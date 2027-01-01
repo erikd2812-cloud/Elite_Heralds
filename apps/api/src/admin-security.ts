@@ -48,13 +48,13 @@ export async function hasAdministrativeAccess(
      )
      SELECT 1
        FROM scope_tree tree
-       JOIN administrative_permission_grants grant
-         ON grant.administrator_user_id=$1
-        AND grant.organization_id=tree.root_id
-        AND grant.permission_domain=$3
-        AND grant.permission_mode=$4
-        AND grant.revoked_at IS NULL
-        AND (grant.category_scope IS NULL OR grant.category_scope=$5)
+       JOIN administrative_permission_grants g
+         ON g.administrator_user_id=$1
+        AND g.organization_id=tree.root_id
+        AND g.permission_domain=$3
+        AND g.permission_mode=$4
+        AND g.revoked_at IS NULL
+        AND (g.category_scope IS NULL OR g.category_scope=$5)
       WHERE tree.id=$2
         AND ($4 <> 'WRITE' OR NOT EXISTS (
           SELECT 1 FROM administrative_suspension_reviews review
