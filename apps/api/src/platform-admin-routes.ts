@@ -172,7 +172,12 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
         [application.id],
       );
       const declarationRows = declarations.rows as Array<{ id: string; organization_id: string | null }>;
-      const authorized = await canDecideRegistration(client, request.user.sub, application, declarationRows);
+      const authorized = await canDecideRegistration(client, request.user.sub, {
+        category: application.category,
+        country: application.country,
+        residenceCity: application.residence_city,
+        residenceRegion: application.residence_region,
+      }, declarationRows);
       if (!authorized) {
         await client.query("ROLLBACK");
         return reply.code(403).send({ message: "No tienes autoridad para resolver esta solicitud dentro de tu jurisdicción." });
