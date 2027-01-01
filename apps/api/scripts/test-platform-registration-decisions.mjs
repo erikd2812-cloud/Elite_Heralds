@@ -180,6 +180,10 @@ try {
     "VALUES ($1,$2,'DISTRICT_ZONE_ADMIN','ACTIVE',$3,now())",
     [zoneAdmin.id, zone.rows[0].id, admin.id],
   );
+  await pool.query(
+    "INSERT INTO administrative_permission_grants(administrator_user_id,organization_id,permission_domain,permission_mode,category_scope,granted_by_user_id) VALUES($1,$2,'ADMINISTRATION','WRITE','GUIA_MAYOR',$3),($1,$2,'ADMINISTRATION','WRITE','CONQUISTADOR',$3)",
+    [zoneAdmin.id,zone.rows[0].id,admin.id],
+  );
   const zoneToken = app.jwt.sign({ sub: zoneAdmin.id }, { expiresIn: "15m" });
   const zoneApplicant = await createUser(5);
   const zoneApplication = await pool.query(
@@ -205,6 +209,10 @@ try {
     "INSERT INTO administrative_appointments (user_id,organization_id,administrative_role,status,approved_by_user_id,approved_at) " +
     "VALUES ($1,$2,'CLUB_ADMIN','ACTIVE',$3,now())",
     [clubAdmin.id, club.rows[0].id, admin.id],
+  );
+  await pool.query(
+    "INSERT INTO administrative_permission_grants(administrator_user_id,organization_id,permission_domain,permission_mode,category_scope,granted_by_user_id) VALUES($1,$2,'ADMINISTRATION','WRITE','CONQUISTADOR',$3)",
+    [clubAdmin.id,club.rows[0].id,admin.id],
   );
   const clubAdminToken = app.jwt.sign({ sub: clubAdmin.id }, { expiresIn: "15m" });
   const conquistador = await createUser(7, "PENDING", "CONQUISTADOR", "Conquistador Decision Test");
