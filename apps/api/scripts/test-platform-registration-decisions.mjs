@@ -140,6 +140,40 @@ try {
   assert.equal(rejectedState.rows[0].status, "REJECTED");
   assert.equal(Math.round((rejectedState.rows[0].purge_after - rejectedState.rows[0].rejected_at) / 3_600_000), 72);
 
+  const provisionalClub = await pool.query(
+    "INSERT INTO organizations (organization_type,name,country,city,status) VALUES ('CLUB',$1,'Puerto Rico','San Juan','PROVISIONAL') RETURNING id",
+    ["Validated Provisional Club " + suffix.slice(0, 6)],
+  );
+  organizationIds.push(provisionalClub.rows[0].id);
+  const provisionalApplicant = await createUser(10);
+  const provisionalApplication = await pool.query(
+    "INSERT INTO registration_applications (user_id,country,residence_city,residence_region,status) VALUES ($1,'Puerto Rico','San Juan','San Juan','PENDING') RETURNING id",
+    [provisionalApplicant.id],
+  );
+  applicationIds.push(provisionalApplication.rows[0].id);
+  await pool.query(
+    "INSERT INTO registration_club_declarations (application_id,declared_club_name,organization_id,resolution_status) VALUES ($1,$2,$3,'PROVISIONAL_CREATED')",
+    [provisionalApplication.rows[0].id, "Validated Provisional Club " + suffix.slice(0, 6), provisionalClub.rows[0].id],
+  );
+  const validatedClub = await app.inject({
+    method: "POST",
+    url: "/v1/admin/organizations/" + provisionalClub.rows[0].id + "/validate-club",
+    headers: { authorization: "Bearer " + token },
+    payload: { parentDistrictZoneId: zone.rows[0].id, city: "San Juan", region: "San Juan" },
+  });
+  assert.equal(validatedClub.statusCode, 200, validatedClub.body);
+  const activeProvisional = await pool.query("SELECT status,parent_organization_id FROM organizations WHERE id=$1", [provisionalClub.rows[0].id]);
+  assert.equal(activeProvisional.rows[0].status, "ACTIVE");
+  assert.equal(activeProvisional.rows[0].parent_organization_id, zone.rows[0].id);
+  const provisionalApproved = await app.inject({
+    method: "POST",
+    url: "/v1/admin/registration-applications/" + provisionalApplication.rows[0].id + "/decision",
+    headers: { authorization: "Bearer " + token },
+    payload: { decision: "APPROVED" },
+  });
+  assert.equal(provisionalApproved.statusCode, 200, provisionalApproved.body);
+  outboxIds.push(provisionalApproved.json().deliveryReference);
+
   const zoneAdmin = await createUser(4, "ACTIVE");
   await pool.query(
     "INSERT INTO administrative_appointments (user_id,organization_id,administrative_role,status,approved_by_user_id,approved_at) " +
