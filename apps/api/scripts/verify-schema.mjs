@@ -48,7 +48,9 @@ try {
       to_regclass('public.organizations') AS organizations,
       to_regclass('public.organization_memberships') AS memberships,
       to_regclass('public.administrative_appointments') AS appointments,
-      to_regclass('public.registration_application_decisions') AS decisions
+      to_regclass('public.registration_application_decisions') AS decisions,
+      to_regclass('public.registration_status_tokens') AS registration_status_tokens,
+      to_regclass('public.registration_rejection_archive') AS registration_rejection_archive
   `);
 
   if (Object.values(tables.rows[0]).some(value => value === null)) {
@@ -66,6 +68,9 @@ try {
   if (JSON.stringify(registrationColumnNames) !== JSON.stringify(["organization_id", "resolution_note", "resolution_status"])) {
     throw new Error("Registration club declaration resolution columns are missing.");
   }
+
+  const retentionColumns = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name = ANY($2::text[])", ["registration_applications", ["rejected_at", "purge_after"]]);
+  if (retentionColumns.rowCount !== 2) throw new Error("Registration rejection retention columns are missing.");
 
   console.log("Verified migration files and SHA-256 checksums:", actual);
   console.log("Core database tables:", tables.rows[0]);
