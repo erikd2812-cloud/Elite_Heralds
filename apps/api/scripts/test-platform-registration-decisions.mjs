@@ -20,11 +20,11 @@ const organizationIds = [];
 const outboxIds = [];
 let successorId;
 
-async function createUser(index, status = "PENDING", category = "GUIA_MAYOR") {
+async function createUser(index, status = "PENDING", category = "GUIA_MAYOR", fullName = "Decision Test " + index) {
   const result = await pool.query(
     "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
     "VALUES ($1,$2,'1990-01-01',$3,$4,'M',$5,$6,CASE WHEN $6::varchar='ACTIVE' THEN now() ELSE NULL::timestamptz END) RETURNING id,email",
-    ["Decision Test " + index, "decision-" + index + "-" + suffix.slice(0, 8),
+    [fullName, "decision-" + index + "-" + suffix.slice(0, 8),
      "+1881" + index + suffix.slice(0, 8), "decision-" + index + "-" + suffix + "@example.invalid", category, status],
   );
   userIds.push(result.rows[0].id);
@@ -173,7 +173,7 @@ try {
     [clubAdmin.id, club.rows[0].id, admin.id],
   );
   const clubAdminToken = app.jwt.sign({ sub: clubAdmin.id }, { expiresIn: "15m" });
-  const conquistador = await createUser(7, "PENDING", "Conquistador Decision Test");
+  const conquistador = await createUser(7, "PENDING", "CONQUISTADOR", "Conquistador Decision Test");
   await pool.query("UPDATE users SET birth_date=(CURRENT_DATE-INTERVAL '12 years')::date WHERE id=$1", [conquistador.id]);
   const conquistadorApplication = await pool.query(
     "INSERT INTO registration_applications (user_id,declared_club_name,declared_club_location,country,status) " +
@@ -206,7 +206,7 @@ try {
     [zone.rows[0].id, "Fallback Club " + suffix.slice(0, 6)],
   );
   organizationIds.push(fallbackClub.rows[0].id);
-  const fallbackConquistador = await createUser(8, "PENDING", "Fallback Conquistador");
+  const fallbackConquistador = await createUser(8, "PENDING", "CONQUISTADOR", "Fallback Conquistador");
   await pool.query("UPDATE users SET birth_date=(CURRENT_DATE-INTERVAL '13 years')::date WHERE id=$1", [fallbackConquistador.id]);
   const fallbackApplication = await pool.query(
     "INSERT INTO registration_applications (user_id,declared_club_name,declared_club_location,country,status) " +
