@@ -6,6 +6,7 @@ import { registerAuthRoutes } from "./auth.js";
 import { registerRegistrationRoutes } from "./registration-routes.js";
 import { registerAuthActionRoutes } from "./auth-action-routes.js";
 import { registerPlatformAdminRoutes } from "./platform-admin-routes.js";
+import { registerAdministrativeRoutes } from "./administrative-routes.js";
 import { registerProfileChangeRoutes } from "./profile-change-routes.js";
 
 declare module "fastify" {
@@ -43,6 +44,7 @@ await registerAuthRoutes(app);
 await registerRegistrationRoutes(app);
 await registerAuthActionRoutes(app);
 await registerPlatformAdminRoutes(app);
+await registerAdministrativeRoutes(app);
 await registerProfileChangeRoutes(app);
 
 try {
