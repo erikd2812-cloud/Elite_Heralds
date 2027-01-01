@@ -55,6 +55,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
         run: node --import tsx apps/api/scripts/test-registration-organizations.mjs
+      - name: Verify registration lifecycle retention
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
+        run: node --import tsx apps/api/scripts/test-registration-lifecycle.mjs
       - name: Verify migration idempotency and tamper detection
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
