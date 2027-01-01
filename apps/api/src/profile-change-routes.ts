@@ -228,7 +228,7 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
       const decisions = new Map(parsed.data.decisions.map(item => [item.itemId, item]));
       const outcomes = [];
       let currentCategory = user.category;
-      const hasClubChange = (items.rows as Array<{ field_key: string }>).some(item => item.field_key === "CLUBS");
+      const hasApprovedClubChange = (items.rows as Array<{ id: string; field_key: string }>).some(item => item.field_key === "CLUBS" && decisions.get(item.id)?.decision === "APPROVED");
       for (const item of items.rows as Array<{ id: string; field_key: string; requested_value: unknown }>) {
         const decision = decisions.get(item.id)!;
         const value = item.requested_value as any;
@@ -270,7 +270,7 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
           await client.query("SELECT sync_user_category($1)", [user.user_id]);
           const categoryResult = await client.query("SELECT category FROM users WHERE id=$1", [user.user_id]);
           const nextCategory = categoryResult.rows[0].category as "CONQUISTADOR" | "GUIA_MAYOR";
-          if (nextCategory !== currentCategory && !hasClubChange) {
+          if (nextCategory !== currentCategory && !hasApprovedClubChange) {
             if (nextCategory === "GUIA_MAYOR") {
               await client.query("UPDATE organization_memberships SET membership_type=$2 WHERE user_id=$1 AND status=$3 AND membership_type=$4", [user.user_id, "SERVES", "ACTIVE", "MEMBER"]);
             } else {
