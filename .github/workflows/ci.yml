@@ -55,6 +55,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
         run: node --import tsx apps/api/scripts/test-registration-organizations.mjs
+      - name: Verify dynamic age category transition
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
+        run: node apps/api/scripts/test-dynamic-category.mjs
       - name: Verify confirmed account deletion
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
