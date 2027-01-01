@@ -139,6 +139,8 @@ try {
   assert.equal(afterEmailVerification.rows[0].pending_email, null);
   const noRequestHistory = await pool.query("SELECT id FROM user_profile_change_requests WHERE id=$1", [requestId]);
   assert.equal(noRequestHistory.rowCount, 0);
+  const auditBeforeDeletion = await pool.query("SELECT id FROM administrative_audit_events WHERE target_user_id=$1", [userId]);
+  assert.ok(auditBeforeDeletion.rowCount >= 4, "Profile decisions must be audited field by field.");
   console.log("Profile change tests passed: superseding requests, no self-approval, partial decisions, phone/profile updates, delayed email replacement, and no retained request history.");
 } finally {
   if (userId) await pool.query("DELETE FROM users WHERE id=$1", [userId]).catch(() => undefined);
