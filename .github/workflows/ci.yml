@@ -59,6 +59,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
         run: node --import tsx apps/api/scripts/test-platform-registration-decisions.mjs
+      - name: Verify personal-data change requests
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
+        run: node --import tsx apps/api/scripts/test-profile-change-requests.mjs
       - name: Verify encrypted auth action delivery
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
