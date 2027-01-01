@@ -51,7 +51,9 @@ try {
       to_regclass('public.registration_application_decisions') AS decisions,
       to_regclass('public.registration_status_tokens') AS registration_status_tokens,
       to_regclass('public.registration_rejection_archive') AS registration_rejection_archive,
-      to_regclass('public.platform_authority') AS platform_authority
+      to_regclass('public.platform_authority') AS platform_authority,
+      to_regclass('public.auth_action_tokens') AS auth_action_tokens,
+      to_regclass('public.notification_outbox') AS notification_outbox
   `);
 
   if (Object.values(tables.rows[0]).some(value => value === null)) {
@@ -72,6 +74,9 @@ try {
 
   const retentionColumns = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name = ANY($2::text[])", ["registration_applications", ["rejected_at", "purge_after"]]);
   if (retentionColumns.rowCount !== 2) throw new Error("Registration rejection retention columns are missing.");
+
+  const authColumns = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name = ANY($2::text[])", ["users", ["email_verified_at"]]);
+  if (authColumns.rowCount !== 1) throw new Error("Verified-email account state column is missing.");
 
   console.log("Verified migration files and SHA-256 checksums:", actual);
   console.log("Core database tables:", tables.rows[0]);
