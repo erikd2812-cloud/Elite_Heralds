@@ -25,6 +25,11 @@ const registerSchema = z.object({
   country: z.string().trim().min(2).max(100),
 });
 
+const deleteAccountSchema = z.object({
+  confirmation: z.literal("ELIMINAR MI CUENTA"),
+  password: z.string().min(8).max(64),
+});
+
 const loginSchema = z.object({
   identifier: z.string().trim().min(1).max(254),
   password: z.string().min(1).max(64),
@@ -163,6 +168,33 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ accessToken, tokenType: "Bearer", expiresIn: 900 });
   });
 
+  app.delete("/v1/auth/me", { preHandler: [app.authenticate] }, async (request, reply) => {
+    const parsed = deleteAccountSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "Confirmación de eliminación inválida." });
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const account = await client.query("SELECT u.account_status, c.password_hash FROM users u JOIN user_credentials c ON c.user_id=u.id WHERE u.id=$1 FOR UPDATE OF u", [request.user.sub]);
+      if (!account.rowCount) { await client.query("ROLLBACK"); return reply.code(404).send({ message: "Cuenta no encontrada." }); }
+      if (account.rows[0].account_status !== "ACTIVE") { await client.query("ROLLBACK"); return reply.code(403).send({ message: "La cuenta no está habilitada para esta operación." }); }
+      const validPassword = await argon2.verify(account.rows[0].password_hash, parsed.data.password);
+      if (!validPassword) { await client.query("ROLLBACK"); return reply.code(401).send({ message: "No fue posible confirmar tu identidad." }); }
+      const appointments = await client.query("SELECT id FROM administrative_appointments WHERE user_id=$1 AND status IN ($2,$3,$4) LIMIT 1", [request.user.sub, "ACTIVE", "IN_REVIEW", "SUSPENDED"]);
+      if (appointments.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ message: "Antes de eliminar esta cuenta debe resolverse el cargo administrativo activo." }); }
+      const declarations = await client.query("SELECT organization_id FROM registration_club_declarations d JOIN registration_applications a ON a.id=d.application_id WHERE a.user_id=$1 AND d.organization_id IS NOT NULL", [request.user.sub]);
+      await client.query("DELETE FROM users WHERE id=$1", [request.user.sub]);
+      const organizationIds = declarations.rows.map(row => row.organization_id);
+      if (organizationIds.length) {
+        await client.query("DELETE FROM organizations o WHERE o.id=ANY($1::uuid[]) AND o.status=$2 AND NOT EXISTS (SELECT 1 FROM registration_club_declarations d WHERE d.organization_id=o.id) AND NOT EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id=o.id) AND NOT EXISTS (SELECT 1 FROM administrative_appointments a WHERE a.organization_id=o.id)", [organizationIds, "PROVISIONAL"]);
+      }
+      await client.query("COMMIT");
+      return reply.code(204).send();
+    } catch (error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(500).send({ message: "No fue posible eliminar la cuenta." });
+    } finally { client.release(); }
+  });
   app.get("/v1/auth/me", { preHandler: [app.authenticate] }, async request => {
     await pool.query("SELECT sync_user_category($1)", [request.user.sub]);
     const result = await pool.query(
