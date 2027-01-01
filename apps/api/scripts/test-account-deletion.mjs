@@ -10,6 +10,9 @@ const { pool } = await import("../src/db.ts");
 const app = Fastify();
 const suffix = randomUUID().replaceAll("-", "");
 let userId;
+let adminUserId;
+let approverId;
+let organizationId;
 
 try {
   await app.register(jwt, { secret: process.env.JWT_SECRET });
@@ -51,9 +54,50 @@ try {
   assert.equal(deleted.statusCode, 204);
   const gone = await pool.query("SELECT id FROM users WHERE id=$1", [userId]);
   assert.equal(gone.rowCount, 0);
-  console.log("Account deletion tests passed: identity confirmation required, invalid password rejected, complete user cascade deletion.");
+
+  const admin = await pool.query(
+    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status) " +
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE') RETURNING id",
+    ["Admin Deletion Test", "admin-delete-" + suffix.slice(0, 12), "+1882" + suffix.slice(0, 12), "admin-delete-" + suffix + "@example.invalid"],
+  );
+  adminUserId = admin.rows[0].id;
+  const approver = await pool.query(
+    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status) " +
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE') RETURNING id",
+    ["Appointment Approver", "approver-" + suffix.slice(0, 12), "+1881" + suffix.slice(0, 12), "approver-" + suffix + "@example.invalid"],
+  );
+  approverId = approver.rows[0].id;
+  const organization = await pool.query(
+    "INSERT INTO organizations (organization_type,name,country,status) VALUES ('CLUB',$1,'Puerto Rico','PROVISIONAL') RETURNING id",
+    ["Deletion Guard Club " + suffix.slice(0, 8)],
+  );
+  organizationId = organization.rows[0].id;
+  await pool.query(
+    "INSERT INTO administrative_appointments (user_id,organization_id,administrative_role,status,approved_by_user_id,approved_at) " +
+    "VALUES ($1,$2,'CLUB_ADMIN','ACTIVE',$3,now())",
+    [adminUserId, organizationId, approverId],
+  );
+  await pool.query(
+    "INSERT INTO user_credentials (user_id,password_hash) VALUES ($1,$2)",
+    [adminUserId, await argon2.hash("StrongPass1!", { type: argon2.argon2id })],
+  );
+  const adminToken = app.jwt.sign({ sub: adminUserId }, { expiresIn: "15m" });
+  const blocked = await app.inject({
+    method: "DELETE",
+    url: "/v1/auth/me",
+    headers: { authorization: "Bearer " + adminToken },
+    payload: { confirmation: "ELIMINAR MI CUENTA", password: "StrongPass1!" },
+  });
+  assert.equal(blocked.statusCode, 409);
+  const adminStillThere = await pool.query("SELECT id FROM users WHERE id=$1", [adminUserId]);
+  assert.equal(adminStillThere.rowCount, 1);
+
+  console.log("Account deletion tests passed: identity confirmation, wrong-password denial, full cascade deletion, and active-admin protection.");
 } finally {
   if (userId) await pool.query("DELETE FROM users WHERE id=$1", [userId]).catch(() => undefined);
+  if (adminUserId) await pool.query("DELETE FROM users WHERE id=$1", [adminUserId]).catch(() => undefined);
+  if (approverId) await pool.query("DELETE FROM users WHERE id=$1", [approverId]).catch(() => undefined);
+  if (organizationId) await pool.query("DELETE FROM organizations WHERE id=$1", [organizationId]).catch(() => undefined);
   await app.close();
   await pool.end();
 }
