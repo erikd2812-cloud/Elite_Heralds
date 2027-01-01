@@ -129,6 +129,7 @@ try {
     payload: { decision: "REJECTED", reason: "La solicitud no cumple los requisitos de validación." },
   });
   assert.equal(rejected.statusCode, 200);
+  outboxIds.push(rejected.json().deliveryReference);
   const rejectedState = await pool.query(
     "SELECT status,rejected_at,purge_after FROM registration_applications WHERE id=$1",
     [rejectedApplication.rows[0].id],
