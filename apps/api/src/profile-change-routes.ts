@@ -247,7 +247,8 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
             await client.query("ROLLBACK");
             return reply.code(409).send({ message: "El nuevo correo ya es el correo actual." });
           }
-          await client.query("UPDATE user_profile_change_items SET status=$2 WHERE user_id=$1 AND field_key=$3 AND status=$4", [user.user_id, "SUPERSEDED", "EMAIL", "APPROVED_PENDING_VERIFICATION"]);
+          await client.query("UPDATE user_profile_change_items SET status=$2,decided_at=now() WHERE user_id=$1 AND field_key=$3 AND status=$4", [user.user_id, "SUPERSEDED", "EMAIL", "APPROVED_PENDING_VERIFICATION"]);
+          await client.query("DELETE FROM user_profile_change_requests r WHERE r.user_id=$1 AND r.id<>$2 AND NOT EXISTS (SELECT 1 FROM user_profile_change_items i WHERE i.request_id=r.id AND i.status IN ($3,$4))", [user.user_id, params.data.requestId, "PENDING", "APPROVED_PENDING_VERIFICATION"]);
           await client.query("UPDATE users SET pending_email=$2,updated_at=now() WHERE id=$1", [user.user_id, nextEmail]);
           await queueAuthAction(client, {
             userId: user.user_id, purpose: "EMAIL_CHANGE", channel: "EMAIL",
