@@ -1,32 +1,61 @@
+import { createHash } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import pg from "pg";
 
+const directory = join(dirname(fileURLToPath(import.meta.url)), "../migrations");
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+
+function checksum(content) {
+  return createHash("sha256").update(content, "utf8").digest("hex");
+}
+
 await client.connect();
 try {
+  const files = (await readdir(directory))
+    .filter(name => /^\\d+_.+\\.sql$/.test(name))
+    .sort();
+
   const migrations = await client.query(
-    "SELECT version FROM schema_migrations ORDER BY version",
+    "SELECT version, checksum FROM schema_migrations ORDER BY version",
   );
-  const expected = [
-    "0001_identity.sql",
-    "0002_registration_organization_data.sql",
-    "0003_dynamic_category_history.sql",
-    "0004_organizations_and_authority.sql",
-  ];
   const actual = migrations.rows.map(row => row.version);
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-    throw new Error(`Unexpected migration history: ${actual.join(", ")}`);
+
+  if (JSON.stringify(actual) !== JSON.stringify(files)) {
+    throw new Error(
+      `Migration history does not match repository files. Applied: ${actual.join(", ")}; files: ${files.join(", ")}`,
+    );
   }
+
+  for (const row of migrations.rows) {
+    const sql = await readFile(join(directory, row.version), "utf8");
+    const expectedChecksum = checksum(sql);
+    if (row.checksum !== expectedChecksum) {
+      throw new Error(
+        `Migration checksum mismatch for ${row.version}. Database: ${row.checksum}; repository: ${expectedChecksum}`,
+      );
+    }
+  }
+
   const tables = await client.query(`
     SELECT
+      to_regclass('public.users') AS users,
+      to_regclass('public.user_credentials') AS credentials,
+      to_regclass('public.registration_applications') AS applications,
+      to_regclass('public.registration_club_declarations') AS club_declarations,
+      to_regclass('public.user_category_history') AS category_history,
       to_regclass('public.organizations') AS organizations,
       to_regclass('public.organization_memberships') AS memberships,
       to_regclass('public.administrative_appointments') AS appointments,
       to_regclass('public.registration_application_decisions') AS decisions
   `);
+
   if (Object.values(tables.rows[0]).some(value => value === null)) {
     throw new Error("One or more required core tables are missing.");
   }
-  console.log("Applied migrations:", actual);
+
+  console.log("Verified migration files and SHA-256 checksums:", actual);
   console.log("Core database tables:", tables.rows[0]);
 } finally {
   await client.end();
