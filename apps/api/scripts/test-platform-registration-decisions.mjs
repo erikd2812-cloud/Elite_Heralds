@@ -136,7 +136,95 @@ try {
   );
   assert.equal(rejectedState.rows[0].status, "REJECTED");
   assert.equal(Math.round((rejectedState.rows[0].purge_after - rejectedState.rows[0].rejected_at) / 3_600_000), 72);
-  console.log("Platform decision tests passed: AP-only approval/rejection, active-club membership assignment, encrypted verification delivery, and email activation.");
+
+  const zoneAdmin = await createUser(4, "ACTIVE");
+  await pool.query(
+    "INSERT INTO administrative_appointments (user_id,organization_id,administrative_role,status,approved_by_user_id,approved_at) " +
+    "VALUES ($1,$2,'DISTRICT_ZONE_ADMIN','ACTIVE',$3,now())",
+    [zoneAdmin.id, zone.rows[0].id, admin.id],
+  );
+  const zoneToken = app.jwt.sign({ sub: zoneAdmin.id }, { expiresIn: "15m" });
+  const zoneApplicant = await createUser(5);
+  const zoneApplication = await pool.query(
+    "INSERT INTO registration_applications (user_id,country,residence_city,residence_region,status) VALUES ($1,'Puerto Rico','San Juan','San Juan','PENDING') RETURNING id",
+    [zoneApplicant.id],
+  );
+  applicationIds.push(zoneApplication.rows[0].id);
+  await pool.query(
+    "INSERT INTO registration_club_declarations (application_id,declared_club_name,organization_id,resolution_status) VALUES ($1,$2,$3,'CANDIDATE_EXISTING')",
+    [zoneApplication.rows[0].id, "Decision Club " + suffix.slice(0, 6), club.rows[0].id],
+  );
+  const zoneApproved = await app.inject({
+    method: "POST",
+    url: "/v1/admin/registration-applications/" + zoneApplication.rows[0].id + "/decision",
+    headers: { authorization: "Bearer " + zoneToken },
+    payload: { decision: "APPROVED" },
+  });
+  assert.equal(zoneApproved.statusCode, 200, zoneApproved.body);
+  outboxIds.push(zoneApproved.json().deliveryReference);
+
+  const clubAdmin = await createUser(6, "ACTIVE");
+  await pool.query(
+    "INSERT INTO administrative_appointments (user_id,organization_id,administrative_role,status,approved_by_user_id,approved_at) " +
+    "VALUES ($1,$2,'CLUB_ADMIN','ACTIVE',$3,now())",
+    [clubAdmin.id, club.rows[0].id, admin.id],
+  );
+  const clubAdminToken = app.jwt.sign({ sub: clubAdmin.id }, { expiresIn: "15m" });
+  const conquistador = await createUser(7, "PENDING", "Conquistador Decision Test");
+  await pool.query("UPDATE users SET birth_date=(CURRENT_DATE-INTERVAL '12 years')::date WHERE id=$1", [conquistador.id]);
+  const conquistadorApplication = await pool.query(
+    "INSERT INTO registration_applications (user_id,declared_club_name,declared_club_location,country,status) " +
+    "VALUES ($1,$2,'San Juan','Puerto Rico','PENDING') RETURNING id",
+    [conquistador.id, "Decision Club " + suffix.slice(0, 6)],
+  );
+  applicationIds.push(conquistadorApplication.rows[0].id);
+  await pool.query(
+    "INSERT INTO registration_club_declarations (application_id,declared_club_name,declared_club_location,organization_id,resolution_status) " +
+    "VALUES ($1,$2,'San Juan',$3,'CANDIDATE_EXISTING')",
+    [conquistadorApplication.rows[0].id, "Decision Club " + suffix.slice(0, 6), club.rows[0].id],
+  );
+  const clubApproved = await app.inject({
+    method: "POST",
+    url: "/v1/admin/registration-applications/" + conquistadorApplication.rows[0].id + "/decision",
+    headers: { authorization: "Bearer " + clubAdminToken },
+    payload: { decision: "APPROVED" },
+  });
+  assert.equal(clubApproved.statusCode, 200, clubApproved.body);
+  outboxIds.push(clubApproved.json().deliveryReference);
+  const member = await pool.query(
+    "SELECT membership_type FROM organization_memberships WHERE user_id=$1 AND organization_id=$2",
+    [conquistador.id, club.rows[0].id],
+  );
+  assert.equal(member.rows[0].membership_type, "MEMBER");
+
+  const fallbackClub = await pool.query(
+    "INSERT INTO organizations (parent_organization_id,organization_type,name,status,country,city) " +
+    "VALUES ($1,'CLUB',$2,'ACTIVE','Puerto Rico','San Juan') RETURNING id",
+    [zone.rows[0].id, "Fallback Club " + suffix.slice(0, 6)],
+  );
+  organizationIds.push(fallbackClub.rows[0].id);
+  const fallbackConquistador = await createUser(8, "PENDING", "Fallback Conquistador");
+  await pool.query("UPDATE users SET birth_date=(CURRENT_DATE-INTERVAL '13 years')::date WHERE id=$1", [fallbackConquistador.id]);
+  const fallbackApplication = await pool.query(
+    "INSERT INTO registration_applications (user_id,declared_club_name,declared_club_location,country,status) " +
+    "VALUES ($1,$2,'San Juan','Puerto Rico','PENDING') RETURNING id",
+    [fallbackConquistador.id, "Fallback Club " + suffix.slice(0, 6)],
+  );
+  applicationIds.push(fallbackApplication.rows[0].id);
+  await pool.query(
+    "INSERT INTO registration_club_declarations (application_id,declared_club_name,declared_club_location,organization_id,resolution_status) " +
+    "VALUES ($1,$2,'San Juan',$3,'CANDIDATE_EXISTING')",
+    [fallbackApplication.rows[0].id, "Fallback Club " + suffix.slice(0, 6), fallbackClub.rows[0].id],
+  );
+  const fallbackApproved = await app.inject({
+    method: "POST",
+    url: "/v1/admin/registration-applications/" + fallbackApplication.rows[0].id + "/decision",
+    headers: { authorization: "Bearer " + zoneToken },
+    payload: { decision: "APPROVED" },
+  });
+  assert.equal(fallbackApproved.statusCode, 200, fallbackApproved.body);
+  outboxIds.push(fallbackApproved.json().deliveryReference);
+\n  console.log("Platform decision tests passed: AP, Zone and Club authority paths, fallback approval, membership assignment, encrypted verification delivery, and email activation.");
 } finally {
   if (outboxIds.length) await pool.query("DELETE FROM notification_outbox WHERE id=ANY($1::uuid[])", [outboxIds]).catch(() => undefined);
   if (userIds.length) await pool.query("DELETE FROM platform_authority WHERE user_id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
