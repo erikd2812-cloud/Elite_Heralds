@@ -18,6 +18,7 @@ const userIds = [];
 const applicationIds = [];
 const organizationIds = [];
 const outboxIds = [];
+let successorId;
 
 async function createUser(index, status = "PENDING", category = "GUIA_MAYOR") {
   const result = await pool.query(
@@ -228,7 +229,16 @@ try {
   outboxIds.push(fallbackApproved.json().deliveryReference);
 
 
+  const blockedAdminDeletion = await app.inject({
+    method: "DELETE",
+    url: "/v1/auth/me",
+    headers: { authorization: "Bearer " + token },
+    payload: { confirmation: "ELIMINAR MI CUENTA", password: "StrongPass1!" },
+  });
+  assert.equal(blockedAdminDeletion.statusCode, 409);
+
   const successor = await createUser(9, "ACTIVE");
+  successorId = successor.id;
   const transferred = await app.inject({
     method: "POST",
     url: "/v1/admin/platform-authority/transfer",
@@ -259,9 +269,9 @@ try {
 } finally {
   if (outboxIds.length) await pool.query("DELETE FROM notification_outbox WHERE id=ANY($1::uuid[])", [outboxIds]).catch(() => undefined);
   if (userIds.length) await pool.query("DELETE FROM platform_authority_history WHERE previous_user_id=ANY($1::uuid[]) OR new_user_id=ANY($1::uuid[]) OR transferred_by_user_id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
-  if (userIds.length) await pool.query("DELETE FROM platform_authority WHERE user_id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
   if (applicationIds.length) await pool.query("DELETE FROM registration_applications WHERE id=ANY($1::uuid[])", [applicationIds]).catch(() => undefined);
-  if (userIds.length) await pool.query("DELETE FROM users WHERE id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
+  const disposableUserIds = userIds.filter(id => id !== successorId);
+  if (disposableUserIds.length) await pool.query("DELETE FROM users WHERE id=ANY($1::uuid[])", [disposableUserIds]).catch(() => undefined);
   for (const organizationId of [...organizationIds].reverse()) {
     await pool.query("DELETE FROM organizations WHERE id=$1", [organizationId]).catch(() => undefined);
   }
