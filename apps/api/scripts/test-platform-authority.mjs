@@ -24,6 +24,10 @@ try {
   );
   await client.query("ROLLBACK TO SAVEPOINT duplicate_authority");
 
+  await client.query("SAVEPOINT remove_authority");
+  await assert.rejects(client.query("DELETE FROM platform_authority WHERE singleton=1"));
+  await client.query("ROLLBACK TO SAVEPOINT remove_authority");
+
   await client.query("SAVEPOINT deactivate_authority");
   await assert.rejects(client.query("UPDATE users SET account_status='SUSPENDED' WHERE id=$1", [first]));
   await client.query("ROLLBACK TO SAVEPOINT deactivate_authority");
