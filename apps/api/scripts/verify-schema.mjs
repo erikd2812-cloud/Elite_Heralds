@@ -14,7 +14,7 @@ function checksum(content) {
 await client.connect();
 try {
   const files = (await readdir(directory))
-    .filter(name => /^\\d+_.+\\.sql$/.test(name))
+    .filter(name => /^\d+_.+\.sql$/.test(name))
     .sort();
 
   const migrations = await client.query(
