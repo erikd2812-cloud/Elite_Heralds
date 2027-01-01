@@ -50,7 +50,8 @@ try {
       to_regclass('public.administrative_appointments') AS appointments,
       to_regclass('public.registration_application_decisions') AS decisions,
       to_regclass('public.registration_status_tokens') AS registration_status_tokens,
-      to_regclass('public.registration_rejection_archive') AS registration_rejection_archive
+      to_regclass('public.registration_rejection_archive') AS registration_rejection_archive,
+      to_regclass('public.platform_authority') AS platform_authority
   `);
 
   if (Object.values(tables.rows[0]).some(value => value === null)) {
