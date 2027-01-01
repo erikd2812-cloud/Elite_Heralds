@@ -17,6 +17,59 @@ const decisionSchema = z.object({
   }
 });
 
+async function canDecideRegistration(
+  client: import("pg").PoolClient,
+  actorId: string,
+  input: {
+    category: "CONQUISTADOR" | "GUIA_MAYOR";
+    country: string;
+    residenceCity: string | null;
+    residenceRegion: string | null;
+  },
+  declarations: Array<{ organization_id: string | null }>,
+): Promise<boolean> {
+  const platform = await client.query("SELECT 1 FROM platform_authority WHERE user_id=$1", [actorId]);
+  if (platform.rowCount) return true;
+
+  if (input.category === "GUIA_MAYOR") {
+    if (!input.residenceCity || !input.residenceRegion) return false;
+    const zones = await client.query(
+      "SELECT id FROM organizations WHERE organization_type='DISTRICT_ZONE' AND status='ACTIVE' " +
+      "AND lower(trim(city))=lower(trim($1)) AND lower(trim(region))=lower(trim($2)) " +
+      "AND (country IS NULL OR lower(trim(country))=lower(trim($3)))",
+      [input.residenceCity, input.residenceRegion, input.country],
+    );
+    if (zones.rowCount !== 1) return false;
+    const authority = await client.query(
+      "SELECT 1 FROM administrative_appointments WHERE user_id=$1 AND organization_id=$2 " +
+      "AND administrative_role='DISTRICT_ZONE_ADMIN' AND status='ACTIVE'",
+      [actorId, zones.rows[0].id],
+    );
+    return authority.rowCount === 1;
+  }
+
+  if (declarations.length !== 1 || !declarations[0].organization_id) return false;
+  const club = await client.query(
+    "SELECT parent_organization_id FROM organizations WHERE id=$1 AND organization_type='CLUB' AND status='ACTIVE'",
+    [declarations[0].organization_id],
+  );
+  if (!club.rowCount) return false;
+  const clubAuthorities = await client.query(
+    "SELECT user_id FROM administrative_appointments WHERE organization_id=$1 AND status='ACTIVE' " +
+    "AND administrative_role IN ('CLUB_ADMIN','CLUB_SECONDARY_AUTHORITY')",
+    [declarations[0].organization_id],
+  );
+  if (clubAuthorities.rowCount) {
+    return clubAuthorities.rows.some(row => row.user_id === actorId);
+  }
+  const zoneAuthority = await client.query(
+    "SELECT 1 FROM administrative_appointments WHERE user_id=$1 AND organization_id=$2 " +
+    "AND administrative_role='DISTRICT_ZONE_ADMIN' AND status='ACTIVE'",
+    [actorId, club.rows[0].parent_organization_id],
+  );
+  return zoneAuthority.rowCount === 1;
+}
+
 export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise<void> {
   app.post("/v1/admin/registration-applications/:applicationId/decision", {
     preHandler: [app.authenticate],
@@ -30,18 +83,12 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      const authority = await client.query(
-        "SELECT singleton FROM platform_authority WHERE user_id=$1",
-        [request.user.sub],
-      );
-      if (!authority.rowCount) {
-        await client.query("ROLLBACK");
-        return reply.code(403).send({ message: "Se requiere autoridad de la plataforma." });
-      }
+      const authority = await client.query("SELECT singleton FROM platform_authority WHERE user_id=$1", [request.user.sub]);
+      const isPlatformAdmin = authority.rowCount > 0;
 
       await client.query("SELECT sync_user_category(user_id) FROM registration_applications WHERE id=$1", [params.data.applicationId]);
       const applicationResult = await client.query(
-        "SELECT a.id,a.user_id,a.status,u.category,u.email,u.residence_city,u.residence_region " +
+        "SELECT a.id,a.user_id,a.status,a.country,u.category,u.email,u.residence_city,u.residence_region " +
         "FROM registration_applications a JOIN users u ON u.id=a.user_id " +
         "WHERE a.id=$1 FOR UPDATE OF a,u",
         [params.data.applicationId],
@@ -54,6 +101,7 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
         id: string;
         user_id: string;
         status: string;
+        country: string;
         category: "CONQUISTADOR" | "GUIA_MAYOR";
         email: string;
         residence_city: string | null;
@@ -62,6 +110,21 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
       if (application.status !== "PENDING") {
         await client.query("ROLLBACK");
         return reply.code(409).send({ message: "La solicitud ya fue resuelta o cancelada." });
+      }
+
+      const declarations = await client.query(
+        "SELECT id,organization_id FROM registration_club_declarations WHERE application_id=$1 ORDER BY created_at,id FOR UPDATE",
+        [application.id],
+      );
+      const declarationRows = declarations.rows as Array<{ id: string; organization_id: string | null }>;
+      const authorized = await canDecideRegistration(client, request.user.sub, application, declarationRows);
+      if (!authorized) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ message: "No tienes autoridad para resolver esta solicitud dentro de tu jurisdicción." });
+      }
+      if (!isPlatformAdmin && parsed.data.organizationAssignments?.length) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ message: "La asignación manual de Club está reservada a la autoridad de la plataforma." });
       }
 
       if (parsed.data.decision === "REJECTED") {
@@ -87,10 +150,6 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
         return reply.code(409).send({ message: "La solicitud necesita ciudad y provincia/estado antes de aprobarse." });
       }
 
-      const declarations = await client.query(
-        "SELECT id,organization_id FROM registration_club_declarations WHERE application_id=$1 ORDER BY created_at,id FOR UPDATE",
-        [application.id],
-      );
       if (!declarations.rowCount || (application.category === "CONQUISTADOR" && declarations.rowCount !== 1)) {
         await client.query("ROLLBACK");
         return reply.code(409).send({ message: "Las declaraciones de Club no permiten completar la aprobación." });
