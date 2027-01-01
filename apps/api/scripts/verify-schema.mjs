@@ -54,7 +54,10 @@ try {
       to_regclass('public.platform_authority') AS platform_authority,
       to_regclass('public.auth_action_tokens') AS auth_action_tokens,
       to_regclass('public.notification_outbox') AS notification_outbox,
-      to_regclass('public.platform_authority_history') AS platform_authority_history
+      to_regclass('public.platform_authority_history') AS platform_authority_history,
+      to_regclass('public.user_profiles') AS user_profiles,
+      to_regclass('public.user_profile_change_requests') AS user_profile_change_requests,
+      to_regclass('public.user_profile_change_items') AS user_profile_change_items
   `);
 
   if (Object.values(tables.rows[0]).some(value => value === null)) {
@@ -80,6 +83,8 @@ try {
   if (authColumns.rowCount !== 1) throw new Error("Verified-email account state column is missing.");
   const outboxColumns = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name = ANY($2::text[])", ["notification_outbox", ["user_id"]]);
   if (outboxColumns.rowCount !== 1) throw new Error("Notification outbox account-retention column is missing.");
+  const pendingEmail = await client.query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1 AND column_name=$2", ["users", "pending_email"]);
+  if (pendingEmail.rowCount !== 1) throw new Error("Pending email-change column is missing.");
 
   console.log("Verified migration files and SHA-256 checksums:", actual);
   console.log("Core database tables:", tables.rows[0]);
