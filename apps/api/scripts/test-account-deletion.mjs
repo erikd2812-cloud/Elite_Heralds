@@ -5,14 +5,17 @@ import Fastify from "fastify";
 import jwt from "@fastify/jwt";
 
 process.env.JWT_SECRET ??= "ci-only-registration-route-secret-32-bytes-minimum";
+process.env.OUTBOX_ENCRYPTION_KEY = Buffer.alloc(32, 13).toString("base64");
 const { registerAuthRoutes } = await import("../src/auth.ts");
 const { pool } = await import("../src/db.ts");
+const { queueNotification } = await import("../src/auth-actions.ts");
 const app = Fastify();
 const suffix = randomUUID().replaceAll("-", "");
 let userId;
 let adminUserId;
 let approverId;
 let organizationId;
+let outboxId;
 
 try {
   await app.register(jwt, { secret: process.env.JWT_SECRET });
@@ -34,6 +37,22 @@ try {
     [userId, await argon2.hash("StrongPass1!", { type: argon2.argon2id })],
   );
   const token = app.jwt.sign({ sub: userId }, { expiresIn: "15m" });
+  const outboxClient = await pool.connect();
+  try {
+    await outboxClient.query("BEGIN");
+    outboxId = await queueNotification(outboxClient, {
+      userId,
+      channel: "EMAIL",
+      templateKey: "ACCOUNT_DELETION_RETENTION_TEST",
+      payload: { recipient: "delete-" + suffix + "@example.invalid" },
+    });
+    await outboxClient.query("COMMIT");
+  } catch (error) {
+    await outboxClient.query("ROLLBACK");
+    throw error;
+  } finally {
+    outboxClient.release();
+  }
 
   const denied = await app.inject({
     method: "DELETE",
@@ -54,6 +73,8 @@ try {
   assert.equal(deleted.statusCode, 204);
   const gone = await pool.query("SELECT id FROM users WHERE id=$1", [userId]);
   assert.equal(gone.rowCount, 0);
+  const erasedDelivery = await pool.query("SELECT id FROM notification_outbox WHERE id=$1", [outboxId]);
+  assert.equal(erasedDelivery.rowCount, 0, "Account deletion must cascade its encrypted delivery payloads");
 
   const admin = await pool.query(
     "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
