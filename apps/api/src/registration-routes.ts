@@ -66,7 +66,12 @@ export async function registerRegistrationRoutes(app: FastifyInstance): Promise<
         await client.query("ROLLBACK");
         return reply.code(409).send({ message: "Solo se puede cancelar una solicitud pendiente." });
       }
+      const declaredOrganizations = await client.query("SELECT organization_id FROM registration_club_declarations WHERE application_id=$1 AND organization_id IS NOT NULL", [parsed.data.applicationReference]);
       await client.query("DELETE FROM users WHERE id=$1", [result.rows[0].user_id]);
+      const organizationIds = declaredOrganizations.rows.map(row => row.organization_id);
+      if (organizationIds.length) {
+        await client.query("DELETE FROM organizations o WHERE o.id=ANY($1::uuid[]) AND o.status=$2 AND NOT EXISTS (SELECT 1 FROM registration_club_declarations d WHERE d.organization_id=o.id) AND NOT EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id=o.id) AND NOT EXISTS (SELECT 1 FROM administrative_appointments a WHERE a.organization_id=o.id)", [organizationIds, "PROVISIONAL"]);
+      }
       await client.query("COMMIT");
       return reply.code(204).send();
     } catch (error) {
