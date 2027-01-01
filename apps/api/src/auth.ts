@@ -204,10 +204,16 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
   app.get("/v1/auth/me", { preHandler: [app.authenticate] }, async request => {
     await pool.query("SELECT sync_user_category($1)", [request.user.sub]);
     const result = await pool.query(
-      "SELECT id, full_name, username, category, account_status FROM users WHERE id=$1",
+      "SELECT u.id,u.full_name,u.username,u.birth_date,u.phone,u.email,u.sex,u.category,u.account_status,u.email_verified_at," +
+      "p.profile_photo_url,p.country,p.city,p.region FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id WHERE u.id=$1",
       [request.user.sub],
     );
     if (!result.rowCount) return { message: "Cuenta no encontrada." };
-    return { user: result.rows[0] };
+    const clubs = await pool.query(
+      "SELECT o.id,o.name,o.country,o.city,o.region,m.membership_type FROM organization_memberships m " +
+      "JOIN organizations o ON o.id=m.organization_id WHERE m.user_id=$1 AND m.status=$2 ORDER BY lower(o.name)",
+      [request.user.sub, "ACTIVE"],
+    );
+    return { user: result.rows[0], clubs: clubs.rows };
   });
 }
