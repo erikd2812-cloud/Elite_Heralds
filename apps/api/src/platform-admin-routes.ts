@@ -4,6 +4,7 @@ import { pool } from "./db.js";
 import { queueAuthAction, queueNotification } from "./auth-actions.js";
 
 const paramsSchema = z.object({ applicationId: z.uuid() });
+const transferSchema = z.object({ newAdministratorUserId: z.uuid(), reason: z.string().trim().min(10).max(2000) });
 const decisionSchema = z.object({
   decision: z.enum(["APPROVED", "REJECTED"]),
   reason: z.string().trim().min(10).max(2000).optional(),
@@ -72,6 +73,59 @@ async function canDecideRegistration(
 }
 
 export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/v1/admin/platform-authority/transfer", {
+    preHandler: [app.authenticate],
+  }, async (request, reply) => {
+    const parsed = transferSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ message: "La transferencia requiere un nuevo administrador y un motivo." });
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const current = await client.query(
+        "SELECT user_id FROM platform_authority WHERE singleton=1 FOR UPDATE",
+      );
+      if (!current.rowCount || current.rows[0].user_id !== request.user.sub) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ message: "Solo la autoridad vigente de la plataforma puede transferir el cargo." });
+      }
+      if (parsed.data.newAdministratorUserId === request.user.sub) {
+        await client.query("ROLLBACK");
+        return reply.code(400).send({ message: "Debes seleccionar otra cuenta para transferir la autoridad." });
+      }
+      await client.query("SELECT sync_user_category($1)", [parsed.data.newAdministratorUserId]);
+      const successor = await client.query(
+        "SELECT email,category,account_status,email_verified_at FROM users WHERE id=$1 FOR UPDATE",
+        [parsed.data.newAdministratorUserId],
+      );
+      if (!successor.rowCount || successor.rows[0].account_status !== "ACTIVE" ||
+          successor.rows[0].email_verified_at === null || successor.rows[0].category !== "GUIA_MAYOR") {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ message: "El sucesor debe ser una cuenta activa, verificada y de Guía Mayor." });
+      }
+      await client.query(
+        "UPDATE platform_authority SET user_id=$1,appointed_at=now(),appointed_by_user_id=$2 WHERE singleton=1",
+        [parsed.data.newAdministratorUserId, request.user.sub],
+      );
+      await client.query(
+        "INSERT INTO platform_authority_history (previous_user_id,new_user_id,transferred_by_user_id,reason) VALUES ($1,$2,$3,$4)",
+        [request.user.sub, parsed.data.newAdministratorUserId, request.user.sub, parsed.data.reason],
+      );
+      const deliveryReference = await queueNotification(client, {
+        channel: "EMAIL",
+        templateKey: "PLATFORM_AUTHORITY_TRANSFERRED",
+        payload: { recipient: successor.rows[0].email, reason: parsed.data.reason, product: "ELITE HERALDS" },
+      });
+      await client.query("COMMIT");
+      return reply.send({ status: "TRANSFERRED", deliveryQueued: true, deliveryReference });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(503).send({ message: "No fue posible completar la transferencia de autoridad." });
+    } finally {
+      client.release();
+    }
+  });
+
   app.post("/v1/admin/registration-applications/:applicationId/decision", {
     preHandler: [app.authenticate],
   }, async (request, reply) => {
