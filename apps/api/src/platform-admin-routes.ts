@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "./db.js";
 import { queueAuthAction, queueNotification } from "./auth-actions.js";
-import { recordAdministrativeAudit } from "./admin-security.js";
+import { hasAdministrativeAccess, recordAdministrativeAudit } from "./admin-security.js";
 
 const paramsSchema = z.object({ applicationId: z.uuid() });
 const transferSchema = z.object({ newAdministratorUserId: z.uuid(), reason: z.string().trim().min(10).max(2000) });
@@ -51,7 +51,9 @@ async function canDecideRegistration(
       "AND administrative_role='DISTRICT_ZONE_ADMIN' AND status='ACTIVE'",
       [actorId, zones.rows[0].id],
     );
-    return authority.rowCount === 1;
+    return authority.rowCount === 1 && await hasAdministrativeAccess(client,{
+      actorUserId:actorId,organizationId:zones.rows[0].id,domain:"ADMINISTRATION",mode:"WRITE",category:input.category,
+    });
   }
 
   const declaration = declarations[0];
@@ -67,14 +69,19 @@ async function canDecideRegistration(
     [declaration.organization_id],
   );
   if (clubAuthorities.rowCount) {
-    return clubAuthorities.rows.some(row => row.user_id === actorId);
+    const isClubAuthority = clubAuthorities.rows.some(row => row.user_id === actorId);
+    return isClubAuthority && await hasAdministrativeAccess(client,{
+      actorUserId:actorId,organizationId:declaration.organization_id,domain:"ADMINISTRATION",mode:"WRITE",category:input.category,
+    });
   }
   const zoneAuthority = await client.query(
     "SELECT 1 FROM administrative_appointments WHERE user_id=$1 AND organization_id=$2 " +
     "AND administrative_role='DISTRICT_ZONE_ADMIN' AND status='ACTIVE'",
     [actorId, club.rows[0].parent_organization_id],
   );
-  return zoneAuthority.rowCount === 1;
+  return zoneAuthority.rowCount === 1 && await hasAdministrativeAccess(client,{
+    actorUserId:actorId,organizationId:declaration.organization_id,domain:"ADMINISTRATION",mode:"WRITE",category:input.category,
+  });
 }
 
 export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise<void> {
