@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "./db.js";
 import { queueAuthAction, queueNotification } from "./auth-actions.js";
-import { recordAdministrativeAudit } from "./admin-security.js";
+import { hasAdministrativeAccess, recordAdministrativeAudit } from "./admin-security.js";
 
 const changeItemSchema = z.discriminatedUnion("field", [
   z.object({ field: z.literal("FULL_NAME"), value: z.string().trim().min(3).max(160) }),
@@ -73,7 +73,9 @@ async function canDecideProfileChange(
       "AND administrative_role='DISTRICT_ZONE_ADMIN' AND status='ACTIVE'",
       [actorId, zones.rows[0].id],
     );
-    return authority.rowCount === 1;
+    return authority.rowCount === 1 && await hasAdministrativeAccess(client,{
+      actorUserId:actorId,organizationId:zones.rows[0].id,domain:"PERSONAL_DATA",mode:"WRITE",category:user.category,
+    });
   }
 
   const membership = await client.query(
@@ -91,13 +93,20 @@ async function canDecideProfileChange(
     "AND administrative_role IN ('CLUB_ADMIN','CLUB_SECONDARY_AUTHORITY')",
     [membership.rows[0].organization_id],
   );
-  if (clubAuthorities.rowCount) return clubAuthorities.rows.some(row => row.user_id === actorId);
+  if (clubAuthorities.rowCount) {
+    const isClubAuthority = clubAuthorities.rows.some(row => row.user_id === actorId);
+    return isClubAuthority && await hasAdministrativeAccess(client,{
+      actorUserId:actorId,organizationId:membership.rows[0].organization_id,domain:"PERSONAL_DATA",mode:"WRITE",category:user.category,
+    });
+  }
   const zoneAuthority = await client.query(
     "SELECT 1 FROM administrative_appointments WHERE user_id=$1 AND organization_id=$2 " +
     "AND administrative_role='DISTRICT_ZONE_ADMIN' AND status='ACTIVE'",
     [actorId, club.rows[0].parent_organization_id],
   );
-  return zoneAuthority.rowCount === 1;
+  return zoneAuthority.rowCount === 1 && await hasAdministrativeAccess(client,{
+    actorUserId:actorId,organizationId:membership.rows[0].organization_id,domain:"PERSONAL_DATA",mode:"WRITE",category:user.category,
+  });
 }
 
 
