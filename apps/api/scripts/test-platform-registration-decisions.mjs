@@ -8,6 +8,7 @@ process.env.JWT_SECRET ??= "ci-only-registration-route-secret-32-bytes-minimum";
 process.env.OUTBOX_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString("base64");
 const { registerPlatformAdminRoutes } = await import("../src/platform-admin-routes.ts");
 const { registerAuthActionRoutes } = await import("../src/auth-action-routes.ts");
+const { registerAuthRoutes } = await import("../src/auth.ts");
 const { registerRegistrationRoutes } = await import("../src/registration-routes.ts");
 const { decryptOutboxPayload } = await import("../src/auth-actions.ts");
 const { pool } = await import("../src/db.ts");
@@ -46,6 +47,7 @@ try {
   });
   await registerPlatformAdminRoutes(app);
   await registerAuthActionRoutes(app);
+  await registerAuthRoutes(app);
   await registerRegistrationRoutes(app);
   await app.ready();
 
@@ -242,6 +244,16 @@ try {
     [admin.id, successor.id],
   );
   assert.equal(history.rowCount, 1);
+
+  const oldAdminDeleted = await app.inject({
+    method: "DELETE",
+    url: "/v1/auth/me",
+    headers: { authorization: "Bearer " + token },
+    payload: { confirmation: "ELIMINAR MI CUENTA", password: "StrongPass1!" },
+  });
+  assert.equal(oldAdminDeleted.statusCode, 204, oldAdminDeleted.body);
+  const oldAdmin = await pool.query("SELECT id FROM users WHERE id=$1", [admin.id]);
+  assert.equal(oldAdmin.rowCount, 0);
 
   console.log("Platform decision tests passed: AP, Zone and Club authority paths, fallback approval, membership assignment, email verification, rejection, and AP transfer.");
 } finally {
