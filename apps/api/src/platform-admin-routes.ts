@@ -188,7 +188,7 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
     try {
       await client.query("BEGIN");
       const authority = await client.query("SELECT singleton FROM platform_authority WHERE user_id=$1", [request.user.sub]);
-      const isPlatformAdmin = authority.rowCount > 0;
+      const isPlatformAdmin = authority.rows.length > 0;
 
       await client.query("SELECT sync_user_category(user_id) FROM registration_applications WHERE id=$1", [params.data.applicationId]);
       const applicationResult = await client.query(
