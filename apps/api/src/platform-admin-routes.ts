@@ -89,7 +89,7 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
 
       await client.query("SELECT sync_user_category(user_id) FROM registration_applications WHERE id=$1", [params.data.applicationId]);
       const applicationResult = await client.query(
-        "SELECT a.id,a.user_id,a.status,a.country,u.category,u.email,u.residence_city,u.residence_region " +
+        "SELECT a.id,a.user_id,a.status,a.country,a.residence_city,a.residence_region,u.category,u.email " +
         "FROM registration_applications a JOIN users u ON u.id=a.user_id " +
         "WHERE a.id=$1 FOR UPDATE OF a,u",
         [params.data.applicationId],
