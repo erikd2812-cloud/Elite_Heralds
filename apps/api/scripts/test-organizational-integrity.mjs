@@ -4,6 +4,7 @@ import pg from "pg";
 
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 const suffix = randomUUID();
+const shortSuffix = suffix.replaceAll("-", "").slice(0, 12);
 const email = label => `${label}-${suffix}@example.invalid`;
 
 async function expectRejected(sql, values, label) {
@@ -28,21 +29,21 @@ try {
     `INSERT INTO users (full_name, username, birth_date, phone, email, sex, category)
      VALUES ('Test Conquistador', $1, '2015-01-01', $2, $3, 'M', 'CONQUISTADOR')
      RETURNING id`,
-    [`conq-${suffix}`, `+1999${suffix.replaceAll("-", "").slice(0, 10)}`, email("conq")],
+    [`conq-${shortSuffix}`, `+1999${shortSuffix}`, email("conq")],
   )).rows[0].id;
 
   const guide = (await client.query(
     `INSERT INTO users (full_name, username, birth_date, phone, email, sex, category)
      VALUES ('Test Guia Mayor', $1, '2000-01-01', $2, $3, 'F', 'GUIA_MAYOR')
      RETURNING id`,
-    [`guide-${suffix}`, `+1888${suffix.replaceAll("-", "").slice(0, 10)}`, email("guide")],
+    [`guide-${shortSuffix}`, `+1888${shortSuffix}`, email("guide")],
   )).rows[0].id;
 
   const approver = (await client.query(
     `INSERT INTO users (full_name, username, birth_date, phone, email, sex, category)
      VALUES ('Test Approver', $1, '1980-01-01', $2, $3, 'M', 'GUIA_MAYOR')
      RETURNING id`,
-    [`approver-${suffix}`, `+1777${suffix.replaceAll("-", "").slice(0, 10)}`, email("approver")],
+    [`approver-${shortSuffix}`, `+1777${shortSuffix}`, email("approver")],
   )).rows[0].id;
 
   const division = (await client.query(
