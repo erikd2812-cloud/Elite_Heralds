@@ -50,8 +50,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     if (!parsed.success) return reply.code(400).send({ message: "Datos de registro inválidos.", issues: parsed.error.issues });
     const data = parsed.data;
     const age = ageAt(data.birthDate);
-    if (age < 10 || age > 120) {
-      return reply.code(400).send({ message: "La edad debe estar entre 10 y 120 años." });
+    if (age < 10) {
+      return reply.code(400).send({ message: "La edad mínima para registrarse es de 10 años." });
     }
 
     const isGuide = age >= 16;
@@ -114,7 +114,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       const applicationId = applicationResult.rows[0].id as string;
       const statusToken = randomBytes(32).toString("hex");
       const statusTokenHash = createHash("sha256").update(statusToken, "utf8").digest("hex");
-      await client.query("INSERT INTO registration_status_tokens (application_id, token_hash, expires_at) VALUES ($1, $2, now() + make_interval(days => 30))", [applicationId, statusTokenHash]);
+      await client.query("INSERT INTO registration_status_tokens (application_id, token_hash, expires_at) VALUES ($1, $2, NULL)", [applicationId, statusTokenHash]);
 
       for (const clubName of clubs) {
         await resolveClubDeclaration(
@@ -127,7 +127,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       }
 
       await client.query("COMMIT");
-      return reply.code(201).send({ status: "PENDING", message: "Solicitud de registro enviada para revisión.", applicationReference: applicationId, statusToken, statusTokenExpiresIn: 2592000 });
+      return reply.code(201).send({ status: "PENDING", message: "Solicitud de registro enviada para revisión.", applicationReference: applicationId, statusToken });
     } catch (error) {
       await client.query("ROLLBACK");
       const databaseError = error as { code?: string; constraint?: string };
