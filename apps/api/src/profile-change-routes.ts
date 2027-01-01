@@ -195,9 +195,9 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
     try {
       await client.query("BEGIN");
       const changeRequest = await client.query(
-        "SELECT r.id,r.user_id,u.category,p.country,p.city,p.region,u.email " +
+        "SELECT r.id,r.user_id,u.category,COALESCE(p.country,a.country) AS country,COALESCE(p.city,a.residence_city) AS city,COALESCE(p.region,a.residence_region) AS region,u.email " +
         "FROM user_profile_change_requests r JOIN users u ON u.id=r.user_id " +
-        "LEFT JOIN user_profiles p ON p.user_id=u.id WHERE r.id=$1 FOR UPDATE OF r,u",
+        "LEFT JOIN user_profiles p ON p.user_id=u.id LEFT JOIN LATERAL (SELECT country,residence_city,residence_region FROM registration_applications WHERE user_id=u.id ORDER BY created_at DESC LIMIT 1) a ON true WHERE r.id=$1 FOR UPDATE OF r,u",
         [params.data.requestId],
       );
       if (!changeRequest.rowCount) {
@@ -218,8 +218,8 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
       const itemIds = parsed.data.decisions.map(item => item.itemId);
       const items = await client.query(
         "SELECT id,field_key,requested_value FROM user_profile_change_items " +
-        "WHERE request_id=$1 AND id=ANY($2::uuid[]) AND status='PENDING' FOR UPDATE",
-        [params.data.requestId, itemIds],
+        "WHERE request_id=$1 AND id=ANY($2::uuid[]) AND status=$3 ORDER BY CASE field_key WHEN $4 THEN 0 WHEN $5 THEN 1 ELSE 2 END FOR UPDATE",
+[params.data.requestId, itemIds, "PENDING", "BIRTH_DATE", "CLUBS"],
       );
       if (items.rowCount !== itemIds.length) {
         await client.query("ROLLBACK");
