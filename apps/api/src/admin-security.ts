@@ -31,36 +31,52 @@ export async function hasAdministrativeAccess(
   if (platform.rowCount) return true;
 
   const result = await client.query(
-    `WITH RECURSIVE eligible_appointments AS (
-       SELECT a.id, a.organization_id
+    `WITH RECURSIVE eligible_scopes AS (
+       SELECT a.organization_id, false AS acting
          FROM administrative_appointments a
         WHERE a.user_id=$1 AND a.status='ACTIVE'
+       UNION ALL
+       SELECT d.organization_id, true AS acting
+         FROM administrative_acting_delegations d
+         JOIN administrative_appointments target
+           ON target.id=d.suspended_appointment_id AND target.status='IN_REVIEW'
+         JOIN administrative_appointments superior
+           ON superior.id=d.acting_appointment_id
+          AND superior.user_id=d.acting_user_id AND superior.status='ACTIVE'
+        WHERE d.acting_user_id=$1 AND d.status='ACTIVE'
      ), scope_tree AS (
-       SELECT o.id, o.parent_organization_id, o.id AS root_id
+       SELECT o.id, o.parent_organization_id, o.id AS root_id, e.acting
          FROM organizations o
-         JOIN eligible_appointments a ON a.organization_id=o.id
+         JOIN eligible_scopes e ON e.organization_id=o.id
         WHERE o.status='ACTIVE'
        UNION ALL
-       SELECT child.id, child.parent_organization_id, tree.root_id
+       SELECT child.id, child.parent_organization_id, tree.root_id, tree.acting
          FROM organizations child
          JOIN scope_tree tree ON child.parent_organization_id=tree.id
         WHERE child.status='ACTIVE'
      )
      SELECT 1
        FROM scope_tree tree
-       JOIN administrative_permission_grants g
-         ON g.administrator_user_id=$1
-        AND g.organization_id=tree.root_id
-        AND g.permission_domain=$3
-        AND g.permission_mode=$4
-        AND g.revoked_at IS NULL
-        AND (g.category_scope IS NULL OR g.category_scope=$5)
       WHERE tree.id=$2
-        AND ($4 <> 'WRITE' OR NOT EXISTS (
-          SELECT 1 FROM administrative_suspension_reviews review
-          JOIN administrative_appointments appointment ON appointment.id=review.appointment_id
-          WHERE appointment.user_id=$1 AND review.status='PENDING'
-        ))
+        AND (
+          tree.acting OR EXISTS (
+            SELECT 1
+              FROM administrative_permission_grants g
+             WHERE g.administrator_user_id=$1
+               AND g.organization_id=tree.root_id
+               AND g.permission_domain=$3
+               AND g.permission_mode=$4
+               AND g.revoked_at IS NULL
+               AND (g.category_scope IS NULL OR g.category_scope=$5)
+          )
+        )
+        AND (
+          tree.acting OR $4 <> 'WRITE' OR NOT EXISTS (
+            SELECT 1 FROM administrative_suspension_reviews review
+            JOIN administrative_appointments appointment ON appointment.id=review.appointment_id
+            WHERE appointment.user_id=$1 AND review.status='PENDING'
+          )
+        )
       LIMIT 1`,
     [request.actorUserId, request.organizationId, request.domain, request.mode, request.category ?? null],
   );
