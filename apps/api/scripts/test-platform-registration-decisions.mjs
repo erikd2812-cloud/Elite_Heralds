@@ -21,7 +21,7 @@ const outboxIds = [];
 async function createUser(index, status = "PENDING", category = "GUIA_MAYOR") {
   const result = await pool.query(
     "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
-    "VALUES ($1,$2,'1990-01-01',$3,$4,'M',$5,$6,CASE WHEN $6='ACTIVE' THEN now() ELSE NULL END) RETURNING id,email",
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M',$5,$6,CASE WHEN $6::varchar='ACTIVE' THEN now() ELSE NULL::timestamptz END) RETURNING id,email",
     ["Decision Test " + index, "decision-" + index + "-" + suffix.slice(0, 8),
      "+1881" + index + suffix.slice(0, 8), "decision-" + index + "-" + suffix + "@example.invalid", category, status],
   );
