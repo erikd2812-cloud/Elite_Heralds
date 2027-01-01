@@ -56,6 +56,10 @@ try {
     "INSERT INTO administrative_permission_grants(administrator_user_id,organization_id,permission_domain,permission_mode,granted_by_user_id) VALUES($1,$2,'PERSONAL_DATA','WRITE',$3)",
     [adminId,union,adminId],"non-platform grantor"
   );
+  await rejected(
+    "UPDATE administrative_permission_grants SET granted_by_user_id=NULL WHERE administrator_user_id=$1",
+    [adminId],"direct grantor anonymization"
+  );
 
   const audit=(await client.query(
     "INSERT INTO administrative_audit_events(actor_user_id,event_key,reason) VALUES($1,'TEST_ADMIN_EVENT','Test audit immutability') RETURNING id",
