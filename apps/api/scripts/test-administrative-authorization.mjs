@@ -14,12 +14,13 @@ const makeUser=async(label,n)=>{
 await client.connect();
 try {
  await client.query("BEGIN");
- const ap=await makeUser("AccessAP","1"), admin=await makeUser("AccessAdmin","2");
+ const authority=await client.query("SELECT user_id FROM platform_authority WHERE singleton=1");
+ assert.equal(authority.rowCount,1,"The test database must contain exactly one platform authority");
+ const ap=authority.rows[0].user_id, admin=await makeUser("AccessAdmin","2");
  const division=(await client.query("INSERT INTO organizations(organization_type,name,status) VALUES('DIVISION',$1,'ACTIVE') RETURNING id",[`D-${suffix}`])).rows[0].id;
  const union=(await client.query("INSERT INTO organizations(parent_organization_id,organization_type,name,status) VALUES($1,'UNION',$2,'ACTIVE') RETURNING id",[division,`U-${suffix}`])).rows[0].id;
  const association=(await client.query("INSERT INTO organizations(parent_organization_id,organization_type,name,status) VALUES($1,'ASSOCIATION',$2,'ACTIVE') RETURNING id",[union,`A-${suffix}`])).rows[0].id;
  const zone=(await client.query("INSERT INTO organizations(parent_organization_id,organization_type,name,status) VALUES($1,'DISTRICT_ZONE',$2,'ACTIVE') RETURNING id",[association,`Z-${suffix}`])).rows[0].id;
- await client.query("INSERT INTO platform_authority(singleton,user_id) VALUES(1,$1)",[ap]);
  const appointment=(await client.query(
   "INSERT INTO administrative_appointments(user_id,organization_id,administrative_role,status,approved_by_user_id,approved_at,effective_at) VALUES($1,$2,'UNION_ADMIN','ACTIVE',$3,now(),now()) RETURNING id",
   [admin,union,ap]
