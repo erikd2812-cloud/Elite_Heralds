@@ -3,6 +3,7 @@ import jwt from "@fastify/jwt";
 import { config } from "./config.js";
 import { checkDatabase } from "./db.js";
 import { registerAuthRoutes } from "./auth.js";
+import { registerRegistrationRoutes } from "./registration-routes.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -32,6 +33,7 @@ app.get("/ready", async (_request, reply) => {
 });
 
 await registerAuthRoutes(app);
+await registerRegistrationRoutes(app);
 
 try {
   await app.listen({ host: config.HOST, port: config.PORT });
