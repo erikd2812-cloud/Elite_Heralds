@@ -47,6 +47,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
         run: node apps/api/scripts/verify-schema.mjs
+      - name: Verify organizational integrity constraints
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
+        run: node apps/api/scripts/test-organizational-integrity.mjs
       - name: Verify migration idempotency and tamper detection
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
