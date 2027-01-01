@@ -22,7 +22,7 @@ export async function registerRegistrationRoutes(app: FastifyInstance): Promise<
       "FROM registration_status_tokens t JOIN registration_applications a ON a.id=t.application_id " +
       "JOIN users u ON u.id=a.user_id LEFT JOIN LATERAL (SELECT reason, decided_at FROM registration_application_decisions " +
       "WHERE application_id=a.id ORDER BY decided_at DESC, id DESC LIMIT 1) d ON true " +
-      "WHERE a.id=$1 AND t.token_hash=$2 AND t.expires_at > now()",
+      "WHERE a.id=$1 AND t.token_hash=$2 AND (t.expires_at IS NULL OR t.expires_at > now())",
       [parsed.data.applicationReference, hashToken(parsed.data.statusToken)],
     );
     if (!result.rowCount) return reply.code(404).send({ message: "Solicitud no encontrada." });
