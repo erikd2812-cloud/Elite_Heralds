@@ -28,7 +28,7 @@ const password = process.env.PLATFORM_ADMIN_PASSWORD;
 if (fullName.length < 3 || fullName.length > 160) throw new Error("Invalid platform administrator full name.");
 if (!/^[\p{L}\p{N}_.-]{3,40}$/u.test(username)) throw new Error("Invalid platform administrator username.");
 const parsedBirthDate = new Date(birthDate + "T00:00:00.000Z");
-if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(birthDate) || Number.isNaN(parsedBirthDate.getTime()) || parsedBirthDate.toISOString().slice(0, 10) !== birthDate) throw new Error("Invalid birth date.");
+if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(birthDate) || Number.isNaN(parsedBirthDate.getTime()) || parsedBirthDate.toISOString().slice(0, 10) !== birthDate) throw new Error("Invalid birth date.");
 if (sex !== "M" && sex !== "F") throw new Error("Invalid sex value.");
 if (phone.length < 5 || phone.length > 30) throw new Error("Invalid phone.");
 if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Invalid email.");
