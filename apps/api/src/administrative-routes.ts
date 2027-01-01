@@ -390,4 +390,123 @@ export async function registerAdministrativeRoutes(app: FastifyInstance): Promis
       return reply.code(409).send({message:"No fue posible resolver el retiro del cargo."});
     } finally { client.release(); }
   });
+  app.post("/v1/admin/suspension-reviews/:appointmentId/lift", { preHandler: [app.authenticate] }, async (request, reply) => {
+    const params=idParams.safeParse(request.params);
+    const parsed=revokeSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return reply.code(400).send({message:"La revisión requiere un motivo válido."});
+    const client=await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (!await isPlatformAuthority(client,request.user.sub)) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({message:"Solo el Administrador de la Plataforma puede levantar una suspensión."});
+      }
+      const target=await client.query(
+        `SELECT a.id,a.user_id,a.organization_id,a.status,o.parent_organization_id,o.organization_type
+           FROM administrative_appointments a
+           JOIN organizations o ON o.id=a.organization_id
+          WHERE a.id=$1 AND a.status='SUSPENDED'
+          FOR UPDATE OF a`,
+        [params.data.appointmentId],
+      );
+      if (!target.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({message:"El cargo no está suspendido o ya fue resuelto."});
+      }
+      const item=target.rows[0];
+      const superiorRole: Record<string,string> = {
+        UNION:"DIVISION_ADMIN", ASSOCIATION:"UNION_ADMIN", MISSION:"UNION_ADMIN",
+        DELEGATION:"UNION_ADMIN", DISTRICT_ZONE:"ASSOCIATION_ADMIN", CLUB:"DISTRICT_ZONE_ADMIN",
+      };
+      let actingAppointmentId: string | null = null;
+      let actingUserId: string | null = null;
+      if (item.parent_organization_id && superiorRole[item.organization_type]) {
+        const superior=await client.query(
+          "SELECT id,user_id FROM administrative_appointments WHERE organization_id=$1 AND administrative_role=$2 AND status='ACTIVE' FOR UPDATE",
+          [item.parent_organization_id,superiorRole[item.organization_type]],
+        );
+        if (superior.rowCount) {
+          actingAppointmentId=superior.rows[0].id;
+          actingUserId=superior.rows[0].user_id;
+        }
+      }
+      await client.query("UPDATE administrative_appointments SET status='IN_REVIEW' WHERE id=$1",[item.id]);
+      await client.query(
+        "UPDATE administrative_permission_grants SET revoked_at=now(),revoked_by_user_id=$2,revocation_reason=$3 WHERE administrator_user_id=$1 AND revoked_at IS NULL",
+        [item.user_id,request.user.sub,parsed.data.reason],
+      );
+      if (actingAppointmentId && actingUserId) {
+        await client.query(
+          "INSERT INTO administrative_acting_delegations(suspended_appointment_id,acting_user_id,acting_appointment_id,organization_id,reason) VALUES($1,$2,$3,$4,$5)",
+          [item.id,actingUserId,actingAppointmentId,item.organization_id,parsed.data.reason],
+        );
+      }
+      await recordAdministrativeAudit(client,{
+        actorUserId:request.user.sub,targetUserId:item.user_id,organizationId:item.organization_id,
+        eventKey:"ADMIN_SUSPENSION_LIFTED_POSITION_IN_REVIEW",domain:"ADMINISTRATION",reason:parsed.data.reason,
+        beforeState:{appointmentStatus:"SUSPENDED"},
+        afterState:{appointmentStatus:"IN_REVIEW",actingSuperiorAssigned:Boolean(actingAppointmentId)},
+      });
+      await notifyUser(client,item.user_id,"ADMIN_SUSPENSION_LIFTED_REVIEW_PENDING",{reason:parsed.data.reason});
+      if (actingUserId) {
+        await notifyUser(client,actingUserId,"ADMIN_ACTING_DELEGATION_ASSIGNED",{organizationId:item.organization_id,reason:parsed.data.reason});
+      }
+      await client.query("COMMIT");
+      return reply.send({status:"IN_REVIEW",actingSuperiorAssigned:Boolean(actingAppointmentId)});
+    } catch(error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(409).send({message:"No fue posible levantar la suspensión y trasladar temporalmente las funciones."});
+    } finally { client.release(); }
+  });
+
+  app.post("/v1/admin/appointments/:appointmentId/review-resolution", { preHandler: [app.authenticate] }, async (request, reply) => {
+    const params=idParams.safeParse(request.params);
+    const parsed=z.object({
+      decision:z.enum(["REINSTATE","END"]),
+      reason:z.string().trim().min(10).max(2000),
+    }).safeParse(request.body);
+    if (!params.success || !parsed.success) return reply.code(400).send({message:"La resolución de revisión no es válida."});
+    const client=await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (!await isPlatformAuthority(client,request.user.sub)) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({message:"Solo el Administrador de la Plataforma puede resolver el cargo en revisión."});
+      }
+      const target=await client.query(
+        "SELECT user_id,organization_id,status,administrative_role FROM administrative_appointments WHERE id=$1 FOR UPDATE",
+        [params.data.appointmentId],
+      );
+      if (!target.rowCount || target.rows[0].status!=="IN_REVIEW") {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({message:"El cargo no está pendiente de resolución."});
+      }
+      const item=target.rows[0];
+      if (parsed.data.decision==="REINSTATE") {
+        await client.query("UPDATE administrative_appointments SET status='ACTIVE',ended_at=NULL WHERE id=$1",[params.data.appointmentId]);
+      } else {
+        await client.query("UPDATE administrative_appointments SET status='ENDED',ended_at=now() WHERE id=$1",[params.data.appointmentId]);
+      }
+      await client.query(
+        "UPDATE administrative_acting_delegations SET status='ENDED',ended_at=now() WHERE suspended_appointment_id=$1 AND status='ACTIVE'",
+        [params.data.appointmentId],
+      );
+      await recordAdministrativeAudit(client,{
+        actorUserId:request.user.sub,targetUserId:item.user_id,organizationId:item.organization_id,
+        eventKey:parsed.data.decision==="REINSTATE"?"ADMIN_APPOINTMENT_REINSTATED":"ADMIN_APPOINTMENT_ENDED_AFTER_REVIEW",
+        domain:"ADMINISTRATION",reason:parsed.data.reason,
+        beforeState:{appointmentStatus:"IN_REVIEW"},
+        afterState:{appointmentStatus:parsed.data.decision==="REINSTATE"?"ACTIVE":"ENDED",permissionsNeedFreshGrant:parsed.data.decision==="REINSTATE"},
+      });
+      await notifyUser(client,item.user_id,"ADMIN_APPOINTMENT_REVIEW_RESOLVED",{decision:parsed.data.decision,reason:parsed.data.reason});
+      await client.query("COMMIT");
+      return reply.send({status:parsed.data.decision==="REINSTATE"?"ACTIVE":"ENDED",permissionsRequireNewAuthorization:parsed.data.decision==="REINSTATE"});
+    } catch(error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(409).send({message:"No fue posible resolver el cargo en revisión."});
+    } finally { client.release(); }
+  });
+
 }
