@@ -3,7 +3,7 @@ import argon2 from "argon2";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { pool } from "./db.js";
-import { queueAuthAction } from "./auth-actions.js";
+import { assertOutboxEncryptionReady, queueAuthAction } from "./auth-actions.js";
 
 const tokenSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/) });
 const recoverySchema = z.object({ contact: z.string().trim().min(5).max(254) });
@@ -52,6 +52,11 @@ export async function registerAuthActionRoutes(app: FastifyInstance): Promise<vo
   });
 
   app.post("/v1/auth/password/recovery", async (request, reply) => {
+    try {
+      assertOutboxEncryptionReady();
+    } catch {
+      return reply.code(503).send({ message: "El servicio de recuperación no está disponible temporalmente." });
+    }
     const parsed = recoverySchema.safeParse(request.body);
     if (!parsed.success) return reply.code(202).send({ message: "Si la cuenta existe y puede recuperarse, se enviarán instrucciones." });
     const contact = parsed.data.contact;
