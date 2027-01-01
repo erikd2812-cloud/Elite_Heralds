@@ -19,19 +19,25 @@ async function rejected(sql, values, label) {
 await client.connect();
 try {
   await client.query("BEGIN");
-  const [ap, admin, successor] = await Promise.all([
-    Promise.resolve(user("security-ap", "1")), Promise.resolve(user("security-admin", "2")), Promise.resolve(user("security-successor", "3"))
-  ]);
+  // The platform authority is a database-wide singleton established by the
+  // preceding authority lifecycle test. Reuse it; never create a second AP.
+  const authority = await client.query(
+    "SELECT user_id FROM platform_authority WHERE singleton=1"
+  );
+  assert.equal(authority.rowCount, 1, "Exactly one platform authority must exist");
+  const apId = authority.rows[0].user_id;
+
+  const admin = user("security-admin", "2");
+  const successor = user("security-successor", "3");
   const ids = [];
-  for (const item of [ap,admin,successor]) {
-    const r=await client.query(
+  for (const item of [admin, successor]) {
+    const r = await client.query(
       "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE',now()) RETURNING id",
       [item.fullName,item.username,item.phone,item.email]
     );
     ids.push(r.rows[0].id);
   }
-  const [apId, adminId, successorId]=ids;
-  await client.query("INSERT INTO platform_authority(singleton,user_id) VALUES (1,$1)",[apId]);
+  const [adminId, successorId] = ids;
   const division=(await client.query("INSERT INTO organizations(organization_type,name,status) VALUES('DIVISION',$1,'ACTIVE') RETURNING id",[`D-${suffix}`])).rows[0].id;
   const union=(await client.query("INSERT INTO organizations(parent_organization_id,organization_type,name,status) VALUES($1,'UNION',$2,'ACTIVE') RETURNING id",[division,`U-${suffix}`])).rows[0].id;
   const appointment=(await client.query(
@@ -50,13 +56,14 @@ try {
     "INSERT INTO administrative_permission_grants(administrator_user_id,organization_id,permission_domain,permission_mode,granted_by_user_id) VALUES($1,$2,'PERSONAL_DATA','WRITE',$3)",
     [adminId,union,adminId],"non-platform grantor"
   );
-  await rejected(
-    "INSERT INTO administrative_audit_events(event_key) VALUES('TEST') RETURNING id",
-    [],"placeholder"
-  ).catch(()=>undefined);
-  const audit=(await client.query("INSERT INTO administrative_audit_events(actor_user_id,event_key,reason) VALUES($1,'TEST_ADMIN_EVENT','Test audit immutability') RETURNING id",[apId])).rows[0].id;
+
+  const audit=(await client.query(
+    "INSERT INTO administrative_audit_events(actor_user_id,event_key,reason) VALUES($1,'TEST_ADMIN_EVENT','Test audit immutability') RETURNING id",
+    [apId]
+  )).rows[0].id;
   await rejected("UPDATE administrative_audit_events SET reason='tampered' WHERE id=$1",[audit],"audit update");
   await rejected("DELETE FROM administrative_audit_events WHERE id=$1",[audit],"audit delete");
+
   const review=(await client.query(
     "INSERT INTO administrative_suspension_reviews(appointment_id,requested_by_user_id,request_reason) VALUES($1,$2,'Documented test reason for review') RETURNING id",
     [appointment,apId]
