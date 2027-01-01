@@ -22,6 +22,12 @@ CREATE INDEX IF NOT EXISTS administrative_appointment_removal_queue_idx
 CREATE UNIQUE INDEX IF NOT EXISTS administrative_appointment_one_pending_per_user
   ON administrative_appointments (user_id)
   WHERE status='PENDING_APPROVAL';
+CREATE UNIQUE INDEX IF NOT EXISTS administrative_appointment_one_pending_primary_per_org
+  ON administrative_appointments (organization_id)
+  WHERE status='PENDING_APPROVAL' AND administrative_role <> 'CLUB_SECONDARY_AUTHORITY';
+CREATE UNIQUE INDEX IF NOT EXISTS administrative_appointment_one_pending_secondary_per_club
+  ON administrative_appointments (organization_id)
+  WHERE status='PENDING_APPROVAL' AND administrative_role='CLUB_SECONDARY_AUTHORITY';
 
 CREATE OR REPLACE FUNCTION validate_appointment_removal_target()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
