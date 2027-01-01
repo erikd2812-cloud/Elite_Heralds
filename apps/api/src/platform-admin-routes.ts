@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool } from "./db.js";
-import { queueAuthAction } from "./auth-actions.js";
+import { queueAuthAction, queueNotification } from "./auth-actions.js";
 
 const paramsSchema = z.object({ applicationId: z.uuid() });
 const decisionSchema = z.object({
@@ -142,7 +142,12 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
           "INSERT INTO registration_application_decisions (application_id,decision,decided_by_user_id,reason) VALUES ($1,'REJECTED',$2,$3)",
           [application.id, request.user.sub, parsed.data.reason],
         );
-        await client.query("COMMIT");
+        const queued = await queueNotification(client, {
+          channel: "EMAIL",
+          templateKey: "REGISTRATION_REJECTED",
+          payload: { recipient: application.email, reason: parsed.data.reason, applicationReference: application.id, product: "ELITE HERALDS" },
+        });
+        return reply.send({ status: "REJECTED", purgeAfterHours: 72, deliveryQueued: true, deliveryReference: queued });
         return reply.send({ status: "REJECTED", purgeAfterHours: 72 });
       }
 
