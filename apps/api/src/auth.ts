@@ -89,6 +89,10 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       );
       const userId = userResult.rows[0].id as string;
       await client.query(
+        "INSERT INTO user_profiles (user_id,country,city,region) VALUES ($1,$2,$3,$4)",
+        [userId, data.country, isGuide ? data.residenceCity! : data.clubLocation!, isGuide ? data.residenceRegion! : null],
+      );
+      await client.query(
         "INSERT INTO user_category_history (user_id, previous_category, new_category, change_source) VALUES ($1,NULL,$2,'REGISTRATION')",
         [userId, category],
       );
