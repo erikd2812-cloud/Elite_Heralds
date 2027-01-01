@@ -227,6 +227,8 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
       }
       const decisions = new Map(parsed.data.decisions.map(item => [item.itemId, item]));
       const outcomes = [];
+      let currentCategory = user.category;
+      const hasClubChange = (items.rows as Array<{ field_key: string }>).some(item => item.field_key === "CLUBS");
       for (const item of items.rows as Array<{ id: string; field_key: string; requested_value: unknown }>) {
         const decision = decisions.get(item.id)!;
         const value = item.requested_value as any;
@@ -245,6 +247,7 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
             await client.query("ROLLBACK");
             return reply.code(409).send({ message: "El nuevo correo ya es el correo actual." });
           }
+          await client.query("UPDATE user_profile_change_items SET status=$2 WHERE user_id=$1 AND field_key=$3 AND status=$4", [user.user_id, "SUPERSEDED", "EMAIL", "APPROVED_PENDING_VERIFICATION"]);
           await client.query("UPDATE users SET pending_email=$2,updated_at=now() WHERE id=$1", [user.user_id, nextEmail]);
           await queueAuthAction(client, {
             userId: user.user_id, purpose: "EMAIL_CHANGE", channel: "EMAIL",
@@ -264,6 +267,21 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
         else if (item.field_key === "BIRTH_DATE") {
           await client.query("UPDATE users SET birth_date=$2,updated_at=now() WHERE id=$1", [user.user_id, value]);
           await client.query("SELECT sync_user_category($1)", [user.user_id]);
+          const categoryResult = await client.query("SELECT category FROM users WHERE id=$1", [user.user_id]);
+          const nextCategory = categoryResult.rows[0].category as "CONQUISTADOR" | "GUIA_MAYOR";
+          if (nextCategory !== currentCategory && !hasClubChange) {
+            if (nextCategory === "GUIA_MAYOR") {
+              await client.query("UPDATE organization_memberships SET membership_type=$2 WHERE user_id=$1 AND status=$3 AND membership_type=$4", [user.user_id, "SERVES", "ACTIVE", "MEMBER"]);
+            } else {
+              const activeServiceClubs = await client.query("SELECT id FROM organization_memberships WHERE user_id=$1 AND status=$2 AND membership_type=$3", [user.user_id, "ACTIVE", "SERVES"]);
+              if (activeServiceClubs.rowCount > 1) {
+                await client.query("ROLLBACK");
+                return reply.code(409).send({ message: "Para cambiar a Conquistador también debes solicitar un único Club." });
+              }
+              await client.query("UPDATE organization_memberships SET membership_type=$2 WHERE user_id=$1 AND status=$3 AND membership_type=$4", [user.user_id, "MEMBER", "ACTIVE", "SERVES"]);
+            }
+          }
+          currentCategory = nextCategory;
         }
         else if (item.field_key === "SEX") await client.query("UPDATE users SET sex=$2,updated_at=now() WHERE id=$1", [user.user_id, value]);
         else if (item.field_key === "PHONE") await client.query("UPDATE users SET phone=$2,updated_at=now() WHERE id=$1", [user.user_id, value]);
@@ -288,7 +306,7 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
             "SELECT id FROM organizations WHERE id=ANY($1::uuid[]) AND organization_type='CLUB' AND status='ACTIVE'",
             [clubIds],
           );
-          if (clubs.rowCount !== clubIds.length || (user.category === "CONQUISTADOR" && clubIds.length !== 1)) {
+          if (clubs.rowCount !== clubIds.length || (currentCategory === "CONQUISTADOR" && clubIds.length !== 1)) {
             await client.query("ROLLBACK");
             return reply.code(409).send({ message: "La asignación de Club no es válida para la categoría de la cuenta." });
           }
@@ -297,7 +315,7 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
             "WHERE user_id=$1 AND status='ACTIVE' AND membership_type IN ('MEMBER','SERVES')",
             [user.user_id],
           );
-          const membershipType = user.category === "CONQUISTADOR" ? "MEMBER" : "SERVES";
+          const membershipType = currentCategory === "CONQUISTADOR" ? "MEMBER" : "SERVES";
           for (const clubId of clubIds) {
             await client.query(
               "INSERT INTO organization_memberships (user_id,organization_id,membership_type,status,started_at) VALUES ($1,$2,$3,'ACTIVE',now())",
