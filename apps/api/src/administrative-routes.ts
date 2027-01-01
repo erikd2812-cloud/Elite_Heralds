@@ -682,4 +682,127 @@ export async function registerAdministrativeRoutes(app: FastifyInstance): Promis
     } finally { client.release(); }
   });
 
+  app.post("/v1/admin/appointments/:appointmentId/review-appeals", { preHandler: [app.authenticate] }, async (request, reply) => {
+    const params=idParams.safeParse(request.params);
+    const parsed=suspensionSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return reply.code(400).send({message:"La apelación requiere un motivo válido."});
+    const client=await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const appointment=await client.query(
+        "SELECT a.user_id,a.organization_id,a.status,u.email FROM administrative_appointments a JOIN users u ON u.id=a.user_id WHERE a.id=$1 FOR UPDATE OF a",
+        [params.data.appointmentId],
+      );
+      if (!appointment.rowCount || appointment.rows[0].user_id!==request.user.sub) {
+        await client.query("ROLLBACK");
+        return reply.code(404).send({message:"No se encontró un cargo suspendido perteneciente a esta cuenta."});
+      }
+      if (appointment.rows[0].status!=="SUSPENDED") {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({message:"Solo un administrador con el cargo suspendido puede solicitar esta revisión."});
+      }
+      const platform=await client.query(
+        "SELECT u.id,u.email FROM platform_authority p JOIN users u ON u.id=p.user_id WHERE p.singleton=1",
+      );
+      if (!platform.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(503).send({message:"La autoridad de la plataforma no está configurada."});
+      }
+      const inserted=await client.query(
+        "INSERT INTO administrative_suspension_appeals(appointment_id,requested_by_user_id,request_reason) VALUES($1,$2,$3) RETURNING id",
+        [params.data.appointmentId,request.user.sub,parsed.data.reason],
+      );
+      await recordAdministrativeAudit(client,{
+        actorUserId:request.user.sub,targetUserId:request.user.sub,organizationId:appointment.rows[0].organization_id,
+        eventKey:"ADMIN_SUSPENSION_APPEAL_SUBMITTED",domain:"ADMINISTRATION",reason:parsed.data.reason,
+        afterState:{appealId:inserted.rows[0].id,status:"PENDING"},
+      });
+      await queueNotification(client,{
+        userId:platform.rows[0].id,channel:"EMAIL",templateKey:"ADMIN_SUSPENSION_APPEAL_SUBMITTED",
+        payload:{recipient:platform.rows[0].email,appointmentId:params.data.appointmentId,reason:parsed.data.reason,product:"ELITE HERALDS"},
+      });
+      await notifyUser(client,request.user.sub,"ADMIN_SUSPENSION_APPEAL_RECEIVED",{reason:parsed.data.reason,appealId:inserted.rows[0].id});
+      await client.query("COMMIT");
+      return reply.code(201).send({status:"PENDING_PLATFORM_REVIEW",appealId:inserted.rows[0].id});
+    } catch(error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(409).send({message:"No fue posible registrar la apelación."});
+    } finally { client.release(); }
+  });
+
+  app.post("/v1/admin/suspension-appeals/:appealId/decision", { preHandler: [app.authenticate] }, async (request, reply) => {
+    const params=z.object({appealId:z.uuid()}).safeParse(request.params);
+    const parsed=suspensionDecisionSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return reply.code(400).send({message:"La decisión de apelación no es válida."});
+    const client=await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (!await isPlatformAuthority(client,request.user.sub)) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({message:"Solo el Administrador de la Plataforma puede resolver apelaciones."});
+      }
+      const appeal=await client.query(
+        "SELECT r.id,r.status,r.request_reason,a.id AS appointment_id,a.user_id,a.organization_id,a.status AS appointment_status,o.parent_organization_id,o.organization_type FROM administrative_suspension_appeals r JOIN administrative_appointments a ON a.id=r.appointment_id JOIN organizations o ON o.id=a.organization_id WHERE r.id=$1 FOR UPDATE OF r,a",
+        [params.data.appealId],
+      );
+      if (!appeal.rowCount || appeal.rows[0].status!=="PENDING" || appeal.rows[0].appointment_status!=="SUSPENDED") {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({message:"La apelación no está pendiente o el cargo ya no está suspendido."});
+      }
+      const item=appeal.rows[0];
+      let actingUserId:string|null=null;
+      let actingAppointmentId:string|null=null;
+      if (parsed.data.decision==="APPROVED") {
+        const superiorRole:Record<string,string>={
+          UNION:"DIVISION_ADMIN",ASSOCIATION:"UNION_ADMIN",MISSION:"UNION_ADMIN",
+          DELEGATION:"UNION_ADMIN",DISTRICT_ZONE:"ASSOCIATION_ADMIN",CLUB:"DISTRICT_ZONE_ADMIN",
+        };
+        const role=superiorRole[item.organization_type];
+        if (role && item.parent_organization_id) {
+          const superior=await client.query(
+            "SELECT id,user_id FROM administrative_appointments WHERE organization_id=$1 AND administrative_role=$2 AND status='ACTIVE' FOR UPDATE",
+            [item.parent_organization_id,role],
+          );
+          if (superior.rowCount) {
+            actingAppointmentId=superior.rows[0].id;
+            actingUserId=superior.rows[0].user_id;
+          }
+        }
+        await client.query("UPDATE administrative_appointments SET status='IN_REVIEW' WHERE id=$1",[item.appointment_id]);
+        await client.query(
+          "UPDATE administrative_permission_grants SET revoked_at=now(),revoked_by_user_id=$2,revocation_reason=$3 WHERE administrator_user_id=$1 AND revoked_at IS NULL",
+          [item.user_id,request.user.sub,parsed.data.reason ?? "Apelación aprobada y permisos retirados para revisión."],
+        );
+        if (actingUserId && actingAppointmentId) {
+          await client.query(
+            "INSERT INTO administrative_acting_delegations(suspended_appointment_id,acting_user_id,acting_appointment_id,organization_id,reason) VALUES($1,$2,$3,$4,$5)",
+            [item.appointment_id,actingUserId,actingAppointmentId,item.organization_id,parsed.data.reason ?? "Apelación aprobada; superior asume funciones temporalmente."],
+          );
+        }
+      }
+      await client.query(
+        "UPDATE administrative_suspension_appeals SET status=$2,decided_by_user_id=$3,decision_reason=$4,decided_at=now() WHERE id=$1",
+        [item.id,parsed.data.decision,request.user.sub,parsed.data.reason ?? "Apelación aprobada por la autoridad de la plataforma."],
+      );
+      await recordAdministrativeAudit(client,{
+        actorUserId:request.user.sub,targetUserId:item.user_id,organizationId:item.organization_id,
+        eventKey:parsed.data.decision==="APPROVED"?"ADMIN_SUSPENSION_APPEAL_APPROVED":"ADMIN_SUSPENSION_APPEAL_REJECTED",
+        domain:"ADMINISTRATION",reason:parsed.data.reason ?? item.request_reason,
+        beforeState:{appointmentStatus:"SUSPENDED",appealStatus:"PENDING"},
+        afterState:{appointmentStatus:parsed.data.decision==="APPROVED"?"IN_REVIEW":"SUSPENDED",appealStatus:parsed.data.decision,actingSuperiorAssigned:Boolean(actingUserId)},
+      });
+      await notifyUser(client,item.user_id,"ADMIN_SUSPENSION_APPEAL_RESOLVED",{decision:parsed.data.decision,reason:parsed.data.reason ?? item.request_reason});
+      if (actingUserId) {
+        await notifyUser(client,actingUserId,"ADMIN_ACTING_DELEGATION_ASSIGNED",{organizationId:item.organization_id,reason:parsed.data.reason ?? item.request_reason});
+      }
+      await client.query("COMMIT");
+      return reply.send({status:parsed.data.decision,appointmentStatus:parsed.data.decision==="APPROVED"?"IN_REVIEW":"SUSPENDED",actingSuperiorAssigned:Boolean(actingUserId)});
+    } catch(error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(409).send({message:"No fue posible resolver la apelación."});
+    } finally { client.release(); }
+  });
+
 }
