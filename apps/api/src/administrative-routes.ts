@@ -635,4 +635,51 @@ export async function registerAdministrativeRoutes(app: FastifyInstance): Promis
     } finally { client.release(); }
   });
 
+  app.post("/v1/admin/appointments/direct", { preHandler: [app.authenticate] }, async (request, reply) => {
+    const parsed=appointmentProposalSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({message:"Los datos del nombramiento directo no son válidos."});
+    const client=await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (!await isPlatformAuthority(client,request.user.sub)) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({message:"Solo el Administrador de la Plataforma puede realizar nombramientos directos."});
+      }
+      const candidate=await client.query("SELECT account_status,category FROM users WHERE id=$1 FOR UPDATE",[parsed.data.userId]);
+      if (!candidate.rowCount || candidate.rows[0].account_status!=="ACTIVE" || candidate.rows[0].category!=="GUIA_MAYOR") {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({message:"El candidato debe tener una cuenta activa de Guía Mayor."});
+      }
+      const existing=await client.query(
+        "SELECT 1 FROM administrative_appointments WHERE user_id=$1 AND status IN ('PENDING_APPROVAL','ACTIVE','IN_REVIEW','SUSPENDED')",
+        [parsed.data.userId],
+      );
+      if (existing.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({message:"El candidato ya tiene un cargo administrativo pendiente o vigente."});
+      }
+      const inserted=await client.query(
+        "INSERT INTO administrative_appointments(user_id,organization_id,administrative_role,status,proposed_by_user_id,approved_by_user_id,approved_at,effective_at) VALUES($1,$2,$3,'ACTIVE',$4,$4,now(),now()) RETURNING id",
+        [parsed.data.userId,parsed.data.organizationId,parsed.data.role,request.user.sub],
+      );
+      const appointmentId=inserted.rows[0].id;
+      await client.query(
+        "INSERT INTO administrative_appointment_proposal_decisions(appointment_id,decision,decided_by_user_id,reason) VALUES($1,'APPROVED',$2,$3)",
+        [appointmentId,request.user.sub,parsed.data.reason],
+      );
+      await recordAdministrativeAudit(client,{
+        actorUserId:request.user.sub,targetUserId:parsed.data.userId,organizationId:parsed.data.organizationId,
+        eventKey:"ADMIN_APPOINTMENT_DIRECTLY_DESIGNATED",domain:"ADMINISTRATION",reason:parsed.data.reason,
+        afterState:{appointmentId,role:parsed.data.role,status:"ACTIVE"},
+      });
+      await notifyUser(client,parsed.data.userId,"ADMIN_APPOINTMENT_APPROVED",{role:parsed.data.role,reason:parsed.data.reason,directDesignation:true});
+      await client.query("COMMIT");
+      return reply.code(201).send({status:"ACTIVE",appointmentId,directDesignation:true});
+    } catch(error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(409).send({message:"No fue posible realizar el nombramiento directo."});
+    } finally { client.release(); }
+  });
+
 }
