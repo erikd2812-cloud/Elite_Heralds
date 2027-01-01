@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { createHash, randomBytes } from "node:crypto";
 import argon2 from "argon2";
 import { z } from "zod";
 import { pool } from "./db.js";
@@ -106,6 +107,9 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
         ],
       );
       const applicationId = applicationResult.rows[0].id as string;
+      const statusToken = randomBytes(32).toString("hex");
+      const statusTokenHash = createHash("sha256").update(statusToken, "utf8").digest("hex");
+      await client.query("INSERT INTO registration_status_tokens (application_id, token_hash, expires_at) VALUES ($1, $2, now() + make_interval(days => 30))", [applicationId, statusTokenHash]);
 
       for (const clubName of clubs) {
         await resolveClubDeclaration(
@@ -118,10 +122,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       }
 
       await client.query("COMMIT");
-      return reply.code(201).send({
-        status: "PENDING",
-        message: "Solicitud de registro enviada para revisión.",
-      });
+      return reply.code(201).send({ status: "PENDING", message: "Solicitud de registro enviada para revisión.", applicationReference: applicationId, statusToken, statusTokenExpiresIn: 2592000 });
     } catch (error) {
       await client.query("ROLLBACK");
       const databaseError = error as { code?: string; constraint?: string };
