@@ -42,7 +42,7 @@ try {
   }
 
   const files = (await readdir(directory))
-    .filter(name => /^\\d+_.+\\.sql$/.test(name))
+    .filter(name => /^\d+_.+\.sql$/.test(name))
     .sort();
 
   for (const file of files) {
