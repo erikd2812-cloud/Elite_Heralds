@@ -115,8 +115,11 @@ export async function resolveClubDeclaration(
     [name, normalizedCountry, location],
   );
 
+  const createdOrganizationId = created.rows[0]?.id;
+  if (!createdOrganizationId) throw new Error("Provisional club creation did not return an organization ID.");
+
   const result: ClubResolution = {
-    organizationId: created.rows[0].id,
+    organizationId: createdOrganizationId,
     resolutionStatus: "PROVISIONAL_CREATED",
     resolutionNote: null,
   };
