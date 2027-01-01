@@ -55,6 +55,18 @@ try {
     throw new Error("One or more required core tables are missing.");
   }
 
+  const registrationColumns = await client.query(`
+    SELECT column_name
+      FROM information_schema.columns
+     WHERE table_schema = current_schema()
+       AND table_name = 'registration_club_declarations'
+       AND column_name IN ('organization_id', 'resolution_status', 'resolution_note')
+  `);
+  const registrationColumnNames = registrationColumns.rows.map(row => row.column_name).sort();
+  if (JSON.stringify(registrationColumnNames) !== JSON.stringify(["organization_id", "resolution_note", "resolution_status"])) {
+    throw new Error("Registration club declaration resolution columns are missing.");
+  }
+
   console.log("Verified migration files and SHA-256 checksums:", actual);
   console.log("Core database tables:", tables.rows[0]);
 } finally {
