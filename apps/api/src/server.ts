@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import jwt from "@fastify/jwt";
 import { config } from "./config.js";
-import { checkDatabase } from "./db.js";
+import { checkDatabase, pool } from "./db.js";
 import { registerAuthRoutes } from "./auth.js";
 import { registerRegistrationRoutes } from "./registration-routes.js";
 
@@ -17,6 +17,10 @@ await app.register(jwt, { secret: config.JWT_SECRET });
 app.decorate("authenticate", async (request, reply) => {
   try {
     await request.jwtVerify();
+    const account = await pool.query("SELECT account_status FROM users WHERE id=$1", [request.user.sub]);
+    if (!account.rowCount || account.rows[0].account_status !== "ACTIVE") {
+      await reply.code(401).send({ message: "La sesión ya no está autorizada." });
+    }
   } catch {
     await reply.code(401).send({ message: "Autenticación requerida." });
   }
