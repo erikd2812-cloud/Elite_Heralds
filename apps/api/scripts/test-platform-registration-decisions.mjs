@@ -141,7 +141,9 @@ try {
   if (userIds.length) await pool.query("DELETE FROM platform_authority WHERE user_id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
   if (applicationIds.length) await pool.query("DELETE FROM registration_applications WHERE id=ANY($1::uuid[])", [applicationIds]).catch(() => undefined);
   if (userIds.length) await pool.query("DELETE FROM users WHERE id=ANY($1::uuid[])", [userIds]).catch(() => undefined);
-  if (organizationIds.length) await pool.query("DELETE FROM organizations WHERE id=ANY($1::uuid[]) ORDER BY id DESC", [organizationIds]).catch(() => undefined);
+  for (const organizationId of [...organizationIds].reverse()) {
+    await pool.query("DELETE FROM organizations WHERE id=$1", [organizationId]).catch(() => undefined);
+  }
   await app.close();
   await pool.end();
 }
