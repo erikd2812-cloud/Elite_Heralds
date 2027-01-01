@@ -28,9 +28,9 @@ jobs:
           --health-retries 5
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 22
       - name: Install dependencies
@@ -47,6 +47,10 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
         run: node apps/api/scripts/verify-schema.mjs
+      - name: Verify migration idempotency and tamper detection
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
+        run: node apps/api/scripts/test-migrations.mjs
       - name: Typecheck
         run: npm run typecheck
       - name: Build
