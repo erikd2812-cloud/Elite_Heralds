@@ -56,7 +56,13 @@ async function canManageOrganization(client: PoolClient, actorId: string, organi
     "SELECT 1 FROM administrative_appointments WHERE user_id=$1 AND organization_id=$2 AND administrative_role=$3 AND status='ACTIVE'",
     [actorId, target.rows[0].parent_organization_id, role],
   );
-  return superior.rowCount === 1;
+  if (superior.rowCount !== 1) return false;
+  return hasAdministrativeAccess(client,{
+    actorUserId:actorId,
+    organizationId:organizationId,
+    domain:"ADMINISTRATION",
+    mode:"WRITE",
+  });
 }
 
 async function notifyUser(client: PoolClient, userId: string, templateKey: string, payload: Record<string,unknown>): Promise<void> {
