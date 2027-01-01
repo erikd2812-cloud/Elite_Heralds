@@ -48,10 +48,21 @@ export async function purgeRejectedAccounts(pool: Pick<Pool, "connect">, batchSi
     }
 
     if (expired.rows.length) {
+      const organizationRows = await client.query(
+        "SELECT DISTINCT organization_id FROM registration_club_declarations WHERE application_id=ANY($1::uuid[]) AND organization_id IS NOT NULL",
+        [expired.rows.map(row => row.application_id)],
+      );
       await client.query(
         "DELETE FROM users WHERE id = ANY($1::uuid[])",
         [expired.rows.map(row => row.user_id)],
       );
+      const organizationIds = organizationRows.rows.map(row => row.organization_id);
+      if (organizationIds.length) {
+        await client.query(
+          "DELETE FROM organizations o WHERE o.id=ANY($1::uuid[]) AND o.status=$2 AND NOT EXISTS (SELECT 1 FROM registration_club_declarations d WHERE d.organization_id=o.id) AND NOT EXISTS (SELECT 1 FROM organization_memberships m WHERE m.organization_id=o.id) AND NOT EXISTS (SELECT 1 FROM administrative_appointments a WHERE a.organization_id=o.id)",
+          [organizationIds, "PROVISIONAL"],
+        );
+      }
     }
 
     await client.query("DELETE FROM registration_status_tokens WHERE expires_at <= now()");
