@@ -116,6 +116,7 @@ try {
   console.log("Account deletion tests passed: identity confirmation, wrong-password denial, full cascade deletion, and active-admin protection.");
 } finally {
   if (userId) await pool.query("DELETE FROM users WHERE id=$1", [userId]).catch(() => undefined);
+  if (adminUserId) await pool.query("DELETE FROM administrative_appointments WHERE user_id=$1", [adminUserId]).catch(() => undefined);
   if (adminUserId) await pool.query("DELETE FROM users WHERE id=$1", [adminUserId]).catch(() => undefined);
   if (approverId) await pool.query("DELETE FROM users WHERE id=$1", [approverId]).catch(() => undefined);
   if (organizationId) await pool.query("DELETE FROM organizations WHERE id=$1", [organizationId]).catch(() => undefined);
