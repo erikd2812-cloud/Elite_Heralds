@@ -60,6 +60,10 @@ try {
   userId = appRow.rows[0].user_id;
   applicationId = registration.applicationReference;
   organizationIds = appRow.rows.map(row => row.organization_id).filter(Boolean);
+  const profile = await pool.query("SELECT country,city,region FROM user_profiles WHERE user_id=$1", [userId]);
+  assert.equal(profile.rows[0].country, "Puerto Rico");
+  assert.equal(profile.rows[0].city, "San Juan");
+  assert.equal(profile.rows[0].region, "San Juan");
   const membership = await pool.query("SELECT id FROM organization_memberships WHERE user_id=$1", [userId]);
   assert.equal(membership.rowCount, 0);
   console.log("Registration API tests passed: full signup, secure status token, status lookup, duplicate rejection, and no automatic membership.");
