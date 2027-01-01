@@ -10,6 +10,8 @@ const validateClubSchema = z.object({ parentDistrictZoneId: z.uuid(), city: z.st
 const decisionSchema = z.object({
   decision: z.enum(["APPROVED", "REJECTED"]),
   reason: z.string().trim().min(10).max(2000).optional(),
+  residenceCity: z.string().trim().min(2).max(120).optional(),
+  residenceRegion: z.string().trim().min(2).max(120).optional(),
   organizationAssignments: z.array(z.object({
     declarationId: z.uuid(),
     organizationId: z.uuid(),
@@ -261,8 +263,18 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
       }
 
       if (application.category === "GUIA_MAYOR" && (!application.residence_city || !application.residence_region)) {
-        await client.query("ROLLBACK");
-        return reply.code(409).send({ message: "La solicitud necesita ciudad y provincia/estado antes de aprobarse." });
+        if (!isPlatformAdmin || !parsed.data.residenceCity || !parsed.data.residenceRegion) {
+          await client.query("ROLLBACK");
+          return reply.code(409).send({ message: "La solicitud necesita ciudad y provincia/estado antes de aprobarse; la autoridad de la plataforma puede completarlos." });
+        }
+        await client.query("UPDATE registration_applications SET residence_city=$2,residence_region=$3 WHERE id=$1", [application.id, parsed.data.residenceCity, parsed.data.residenceRegion]);
+        await client.query(
+          "INSERT INTO user_profiles (user_id,city,region) VALUES ($1,$2,$3) " +
+          "ON CONFLICT (user_id) DO UPDATE SET city=EXCLUDED.city,region=EXCLUDED.region,updated_at=now()",
+          [application.user_id, parsed.data.residenceCity, parsed.data.residenceRegion],
+        );
+        application.residence_city = parsed.data.residenceCity;
+        application.residence_region = parsed.data.residenceRegion;
       }
 
       if (!declarations.rowCount || (application.category === "CONQUISTADOR" && declarations.rowCount !== 1)) {
