@@ -179,6 +179,8 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
       if (account.rows[0].account_status !== "ACTIVE") { await client.query("ROLLBACK"); return reply.code(403).send({ message: "La cuenta no está habilitada para esta operación." }); }
       const validPassword = await argon2.verify(account.rows[0].password_hash, parsed.data.password);
       if (!validPassword) { await client.query("ROLLBACK"); return reply.code(401).send({ message: "No fue posible confirmar tu identidad." }); }
+      const platformAuthority = await client.query("SELECT singleton FROM platform_authority WHERE user_id=$1", [request.user.sub]);
+      if (platformAuthority.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ message: "La autoridad de la plataforma debe transferirse antes de eliminar esta cuenta." }); }
       const appointments = await client.query("SELECT id FROM administrative_appointments WHERE user_id=$1 AND status IN ($2,$3,$4) LIMIT 1", [request.user.sub, "ACTIVE", "IN_REVIEW", "SUSPENDED"]);
       if (appointments.rowCount) { await client.query("ROLLBACK"); return reply.code(409).send({ message: "Antes de eliminar esta cuenta debe resolverse el cargo administrativo activo." }); }
       const declarations = await client.query("SELECT organization_id FROM registration_club_declarations d JOIN registration_applications a ON a.id=d.application_id WHERE a.user_id=$1 AND d.organization_id IS NOT NULL", [request.user.sub]);
