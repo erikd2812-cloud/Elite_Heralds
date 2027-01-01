@@ -26,22 +26,58 @@ export async function registerAuthActionRoutes(app: FastifyInstance): Promise<vo
     try {
       await client.query("BEGIN");
       const action = await client.query(
-        "SELECT t.id,t.user_id,u.account_status FROM auth_action_tokens t " +
-        "JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.purpose=$2 " +
+        "SELECT t.id,t.user_id,t.purpose,u.account_status,u.pending_email FROM auth_action_tokens t " +
+        "JOIN users u ON u.id=t.user_id WHERE t.token_hash=$1 AND t.purpose IN ($2,$3) " +
         "AND t.consumed_at IS NULL AND t.expires_at>now() FOR UPDATE OF t,u",
-        [hashToken(parsed.data.token), "EMAIL_VERIFICATION"],
+        [hashToken(parsed.data.token), "EMAIL_VERIFICATION", "EMAIL_CHANGE"],
       );
-      if (!action.rowCount || action.rows[0].account_status !== "PENDING_VERIFICATION") {
+      if (!action.rowCount) {
         await client.query("ROLLBACK");
         return reply.code(404).send({ message: "Enlace de verificación inválido o vencido." });
       }
-      await client.query(
-        "UPDATE users SET email_verified_at=now(),account_status=$2,updated_at=now() WHERE id=$1",
-        [action.rows[0].user_id, "ACTIVE"],
-      );
-      await client.query("UPDATE auth_action_tokens SET consumed_at=now() WHERE id=$1", [action.rows[0].id]);
+      const row = action.rows[0] as {
+        id: string;
+        user_id: string;
+        purpose: string;
+        account_status: string;
+        pending_email: string | null;
+      };
+      if (row.purpose === "EMAIL_VERIFICATION") {
+        if (row.account_status !== "PENDING_VERIFICATION") {
+          await client.query("ROLLBACK");
+          return reply.code(404).send({ message: "Enlace de verificación inválido o vencido." });
+        }
+        await client.query(
+          "UPDATE users SET email_verified_at=now(),account_status=$2,updated_at=now() WHERE id=$1",
+          [row.user_id, "ACTIVE"],
+        );
+      } else {
+        if (row.account_status !== "ACTIVE" || !row.pending_email) {
+          await client.query("ROLLBACK");
+          return reply.code(404).send({ message: "Enlace de verificación inválido o vencido." });
+        }
+        await client.query(
+          "UPDATE users SET email=pending_email,pending_email=NULL,email_verified_at=now(),updated_at=now() WHERE id=$1",
+          [row.user_id],
+        );
+        await client.query(
+          "UPDATE user_profile_change_items SET status='APPROVED',decided_at=now() " +
+          "WHERE user_id=$1 AND field_key='EMAIL' AND status='APPROVED_PENDING_VERIFICATION'",
+          [row.user_id],
+        );
+        await client.query(
+          "DELETE FROM user_profile_change_requests r WHERE r.user_id=$1 " +
+          "AND NOT EXISTS (SELECT 1 FROM user_profile_change_items i WHERE i.request_id=r.id " +
+          "AND i.status IN ('PENDING','APPROVED_PENDING_VERIFICATION'))",
+          [row.user_id],
+        );
+      }
+      await client.query("UPDATE auth_action_tokens SET consumed_at=now() WHERE id=$1", [row.id]);
       await client.query("COMMIT");
-      return reply.send({ status: "ACTIVE", message: "Correo verificado. La cuenta está habilitada." });
+      return reply.send({
+        status: row.purpose === "EMAIL_VERIFICATION" ? "ACTIVE" : "EMAIL_UPDATED",
+        message: row.purpose === "EMAIL_VERIFICATION" ? "Correo verificado. La cuenta está habilitada." : "El nuevo correo fue verificado y actualizado.",
+      });
     } catch (error) {
       await client.query("ROLLBACK");
       request.log.error(error);
