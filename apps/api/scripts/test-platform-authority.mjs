@@ -8,9 +8,9 @@ const suffix = randomUUID().replaceAll("-", "");
 try {
   await client.query("BEGIN");
   const users = await client.query(
-    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status) " +
-    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE')," +
-    "($5,$6,'1990-01-01',$7,$8,'F','GUIA_MAYOR','ACTIVE') RETURNING id",
+    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE',now())," +
+    "($5,$6,'1990-01-01',$7,$8,'F','GUIA_MAYOR','ACTIVE',now()) RETURNING id",
     ["Platform Admin One", "platform-one-" + suffix.slice(0, 8), "+1880" + suffix.slice(0, 8), "platform-one-" + suffix + "@example.invalid",
      "Platform Admin Two", "platform-two-" + suffix.slice(0, 8), "+1879" + suffix.slice(0, 8), "platform-two-" + suffix + "@example.invalid"],
   );
