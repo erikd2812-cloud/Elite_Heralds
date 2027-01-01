@@ -46,7 +46,7 @@ jobs:
       - name: Verify database schema
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/elite_heralds_test
-        run: node -e 'const {Client}=require("pg"); (async()=>{const c=new Client({connectionString:process.env.DATABASE_URL}); await c.connect(); const r=await c.query("SELECT version FROM schema_migrations ORDER BY version"); const t=await c.query("SELECT to_regclass($public.organizations$) AS organizations, to_regclass($public.organization_memberships$) AS memberships, to_regclass($public.administrative_appointments$) AS appointments"); console.log("Migrations:",r.rows.map(x=>x.version)); console.log("Core tables:",t.rows[0]); if(r.rowCount!==4 || Object.values(t.rows[0]).some(v=>v===null)) process.exitCode=1; await c.end();})().catch(e=>{console.error(e);process.exitCode=1})()'
+        run: node apps/api/scripts/verify-schema.mjs
       - name: Typecheck
         run: npm run typecheck
       - name: Build
