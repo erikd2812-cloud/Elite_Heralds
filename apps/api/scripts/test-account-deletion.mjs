@@ -24,8 +24,8 @@ try {
   await app.ready();
 
   const created = await pool.query(
-    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status) " +
-    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE') RETURNING id",
+    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE',now()) RETURNING id",
     ["Deletion Test", "delete-" + suffix.slice(0, 20), "+1885" + suffix.slice(0, 12), "delete-" + suffix + "@example.invalid"],
   );
   userId = created.rows[0].id;
@@ -56,14 +56,14 @@ try {
   assert.equal(gone.rowCount, 0);
 
   const admin = await pool.query(
-    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status) " +
-    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE') RETURNING id",
+    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE',now()) RETURNING id",
     ["Admin Deletion Test", "admin-delete-" + suffix.slice(0, 12), "+1882" + suffix.slice(0, 12), "admin-delete-" + suffix + "@example.invalid"],
   );
   adminUserId = admin.rows[0].id;
   const approver = await pool.query(
-    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status) " +
-    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE') RETURNING id",
+    "INSERT INTO users (full_name,username,birth_date,phone,email,sex,category,account_status,email_verified_at) " +
+    "VALUES ($1,$2,'1990-01-01',$3,$4,'M','GUIA_MAYOR','ACTIVE',now()) RETURNING id",
     ["Appointment Approver", "approver-" + suffix.slice(0, 12), "+1881" + suffix.slice(0, 12), "approver-" + suffix + "@example.invalid"],
   );
   approverId = approver.rows[0].id;
