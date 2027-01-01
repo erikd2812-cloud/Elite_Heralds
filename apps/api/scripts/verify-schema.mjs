@@ -53,7 +53,8 @@ try {
       to_regclass('public.registration_rejection_archive') AS registration_rejection_archive,
       to_regclass('public.platform_authority') AS platform_authority,
       to_regclass('public.auth_action_tokens') AS auth_action_tokens,
-      to_regclass('public.notification_outbox') AS notification_outbox
+      to_regclass('public.notification_outbox') AS notification_outbox,
+      to_regclass('public.platform_authority_history') AS platform_authority_history
   `);
 
   if (Object.values(tables.rows[0]).some(value => value === null)) {
