@@ -4,6 +4,10 @@ import type { PoolClient } from "pg";
 export type AuthActionPurpose = "EMAIL_VERIFICATION" | "PASSWORD_RESET" | "EMAIL_CHANGE";
 export type DeliveryChannel = "EMAIL" | "SMS";
 
+export function assertOutboxEncryptionReady(): void {
+  encryptionKey();
+}
+
 function encryptionKey(): Buffer {
   const encoded = process.env.OUTBOX_ENCRYPTION_KEY;
   if (!encoded) throw new Error("OUTBOX_ENCRYPTION_KEY is required to queue sensitive delivery.");
