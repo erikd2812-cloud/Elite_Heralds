@@ -48,8 +48,10 @@ async function resolveInTransaction(applicationId, name, country, city) {
 }
 
 const setup = await pool.connect();
+let setupTransactionOpen = false;
 try {
   await setup.query("BEGIN");
+  setupTransactionOpen = true;
   const app1 = await createApplication(setup, 1);
   const app2 = await createApplication(setup, 2);
   const app3 = await createApplication(setup, 3);
@@ -57,6 +59,7 @@ try {
   const concurrentApp1 = await createApplication(setup, 5);
   const concurrentApp2 = await createApplication(setup, 6);
   await setup.query("COMMIT");
+  setupTransactionOpen = false;
 
   const first = await resolveInTransaction(app1, "North Star", "Puerto Rico", "Bayamón");
   assert.equal(first.resolutionStatus, "PROVISIONAL_CREATED");
@@ -105,6 +108,7 @@ try {
 
   console.log("Registration organization tests passed: provisional creation, normalized matching, location disambiguation, ambiguity handling, concurrent deduplication, and no automatic membership.");
 } finally {
+  if (setupTransactionOpen) await setup.query("ROLLBACK").catch(() => undefined);
   setup.release();
   if (applicationIds.length) {
     await pool.query("DELETE FROM registration_applications WHERE id = ANY($1::uuid[])", [applicationIds]);
