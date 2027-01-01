@@ -42,7 +42,7 @@ const decisionSchema = z.object({
 });
 
 function ageAt(date: string): number {
-  const [year, month, day] = date.split("-").map(Number);
+  const [year = 0, month = 0, day = 0] = date.split("-").map(Number);
   const now = new Date();
   let age = now.getUTCFullYear() - year;
   if (now.getUTCMonth() + 1 < month || (now.getUTCMonth() + 1 === month && now.getUTCDate() < day)) age--;
@@ -283,7 +283,7 @@ export async function registerProfileChangeRoutes(app: FastifyInstance): Promise
               await client.query("UPDATE organization_memberships SET membership_type=$2 WHERE user_id=$1 AND status=$3 AND membership_type=$4", [user.user_id, "SERVES", "ACTIVE", "MEMBER"]);
             } else {
               const activeServiceClubs = await client.query("SELECT id FROM organization_memberships WHERE user_id=$1 AND status=$2 AND membership_type=$3", [user.user_id, "ACTIVE", "SERVES"]);
-              if (activeServiceClubs.rowCount > 1) {
+              if (activeServiceClubs.rows.length > 1) {
                 await client.query("ROLLBACK");
                 return reply.code(409).send({ message: "Para cambiar a Conquistador también debes solicitar un único Club." });
               }
