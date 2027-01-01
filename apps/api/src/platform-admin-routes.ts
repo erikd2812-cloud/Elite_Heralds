@@ -5,6 +5,8 @@ import { queueAuthAction, queueNotification } from "./auth-actions.js";
 
 const paramsSchema = z.object({ applicationId: z.uuid() });
 const transferSchema = z.object({ newAdministratorUserId: z.uuid(), reason: z.string().trim().min(10).max(2000) });
+const validateClubParamsSchema = z.object({ organizationId: z.uuid() });
+const validateClubSchema = z.object({ parentDistrictZoneId: z.uuid(), city: z.string().trim().min(2).max(120).optional(), region: z.string().trim().min(2).max(120).optional() });
 const decisionSchema = z.object({
   decision: z.enum(["APPROVED", "REJECTED"]),
   reason: z.string().trim().min(10).max(2000).optional(),
@@ -73,6 +75,52 @@ async function canDecideRegistration(
 }
 
 export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/v1/admin/organizations/:organizationId/validate-club", {
+    preHandler: [app.authenticate],
+  }, async (request, reply) => {
+    const params = validateClubParamsSchema.safeParse(request.params);
+    const parsed = validateClubSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return reply.code(400).send({ message: "Los datos de validación del Club no son válidos." });
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const authority = await client.query("SELECT 1 FROM platform_authority WHERE user_id=$1", [request.user.sub]);
+      if (!authority.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(403).send({ message: "Solo la autoridad de la plataforma puede validar una organización provisional." });
+      }
+      const club = await client.query(
+        "SELECT id FROM organizations WHERE id=$1 AND organization_type='CLUB' AND status='PROVISIONAL' FOR UPDATE",
+        [params.data.organizationId],
+      );
+      const zone = await client.query(
+        "SELECT id FROM organizations WHERE id=$1 AND organization_type='DISTRICT_ZONE' AND status='ACTIVE'",
+        [parsed.data.parentDistrictZoneId],
+      );
+      if (!club.rowCount || !zone.rowCount) {
+        await client.query("ROLLBACK");
+        return reply.code(409).send({ message: "El Club debe ser provisional y su Zona Distrital debe estar activa." });
+      }
+      await client.query(
+        "UPDATE organizations SET parent_organization_id=$2,status='ACTIVE',city=COALESCE($3,city),region=COALESCE($4,region),updated_at=now() WHERE id=$1",
+        [params.data.organizationId, parsed.data.parentDistrictZoneId, parsed.data.city ?? null, parsed.data.region ?? null],
+      );
+      await client.query(
+        "UPDATE registration_club_declarations SET resolution_status='CANDIDATE_EXISTING',resolution_note=NULL " +
+        "WHERE organization_id=$1 AND resolution_status IN ('CANDIDATE_PROVISIONAL','PROVISIONAL_CREATED')",
+        [params.data.organizationId],
+      );
+      await client.query("COMMIT");
+      return reply.send({ status: "ACTIVE", organizationId: params.data.organizationId });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      request.log.error(error);
+      return reply.code(409).send({ message: "No fue posible validar el Club provisional." });
+    } finally {
+      client.release();
+    }
+  });
+
   app.post("/v1/admin/platform-authority/transfer", {
     preHandler: [app.authenticate],
   }, async (request, reply) => {
