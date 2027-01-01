@@ -97,11 +97,12 @@ export async function registerPlatformAdminRoutes(app: FastifyInstance): Promise
       }
 
       const assignments = new Map((parsed.data.organizationAssignments ?? []).map(item => [item.declarationId, item.organizationId]));
-      if (assignments.size && assignments.size !== declarations.rowCount) {
+      const declarationIds = new Set((declarations.rows as Array<{ id: string }>).map(item => item.id));
+      if ([...assignments.keys()].some(id => !declarationIds.has(id)) || (assignments.size > 0 && assignments.size !== declarations.rowCount)) {
         await client.query("ROLLBACK");
         return reply.code(400).send({ message: "Debes resolver todas las declaraciones de Club o no enviar asignaciones manuales." });
       }
-      const selectedOrganizationIds = [];
+      const selectedOrganizationIds: string[] = [];
       for (const declaration of declarations.rows as Array<{ id: string; organization_id: string | null }>) {
         const organizationId = assignments.get(declaration.id) ?? declaration.organization_id;
         if (!organizationId) {
