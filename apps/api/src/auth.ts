@@ -19,7 +19,7 @@ const registerSchema = z.object({
     .refine(value => !/\p{Extended_Pictographic}/u.test(value), "No se permiten emojis."),
   clubName: z.string().trim().min(2).max(160).optional(),
   clubLocation: z.string().trim().min(2).max(160).optional(),
-  clubsServed: z.array(z.string().trim().min(2).max(160)).max(20).optional(),
+  clubsServed: z.array(z.string().trim().min(2).max(160)).max(1, "Solo puedes pertenecer a un Club.").optional(),
   residenceCity: z.string().trim().min(2).max(120).optional(),
   residenceRegion: z.string().trim().min(2).max(120).optional(),
   country: z.string().trim().min(2).max(100),
@@ -57,7 +57,7 @@ export async function registerAuthRoutes(app: FastifyInstance): Promise<void> {
     const isGuide = age >= 16;
     const clubs = isGuide ? (data.clubsServed ?? []) : (data.clubName ? [data.clubName] : []);
     if (isGuide && (!clubs.length || !data.residenceCity || !data.residenceRegion)) {
-      return reply.code(400).send({ message: "Para Guías Mayores debes indicar al menos un Club, ciudad y provincia/estado de residencia." });
+      return reply.code(400).send({ message: "Para Guías Mayores debes indicar tu Club, ciudad y provincia/estado de residencia." });
     }
     if (!isGuide && (!data.clubName || !data.clubLocation)) {
       return reply.code(400).send({ message: "Para Conquistadores debes indicar el Club y su lugar de residencia." });
