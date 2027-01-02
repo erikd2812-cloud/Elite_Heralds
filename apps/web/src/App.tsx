@@ -100,7 +100,7 @@ export default function App() {
       setError(""); setStep(2); return;
     }
     const servedClubs = form.clubsServed.map(club => club.trim()).filter(Boolean);
-    if (isGuide && servedClubs.length === 0) { setError("Indica al menos un Club de Conquistadores que atiendes."); return; }
+    if (isGuide && servedClubs.length === 0) { setError("Indica el Club de Conquistadores que atiendes."); return; }
     setBusy(true); setError(""); setMessage("");
     try {
       const response = await fetch("/v1/auth/register", {
@@ -173,19 +173,17 @@ export default function App() {
                 <label className="check-label"><input type="checkbox" checked={showPassword} onChange={e => setShowPassword(e.target.checked)} /> Mostrar contraseñas</label>
                 <button className="primary-button">Continuar</button>
               </> : isGuide ? <>
-                <p className="category-hint">Como Guía Mayor puedes atender más de un Club. La categoría se determina automáticamente por tu fecha de nacimiento.</p>
+                <p className="category-hint">Como Guía Mayor perteneces a un solo Club. La categoría se determina automáticamente por tu fecha de nacimiento.</p>
                 <label>Ciudad de residencia<input required value={form.residenceCity} onChange={e => update("residenceCity", e.target.value)} /></label>
                 <label>Provincia / Estado<input required value={form.residenceRegion} onChange={e => update("residenceRegion", e.target.value)} /></label>
                 <label>País<input required value={form.country} onChange={e => update("country", e.target.value)} /></label>
                 <div className="served-clubs">
-                  <p className="field-heading">Clubes de Conquistadores que atiendes</p>
+                  <p className="field-heading">Club de Conquistadores que atiendes</p>
                   {form.clubsServed.map((club, index) => (
                     <div className="club-input-row" key={index}>
                       <input aria-label={`Club atendido ${index + 1}`} required={index === 0} placeholder={`Nombre del Club ${index + 1}`} value={club} onChange={e => updateServedClub(index, e.target.value)} />
-                      {form.clubsServed.length > 1 && <button type="button" className="remove-club" aria-label="Quitar Club" onClick={() => update("clubsServed", form.clubsServed.filter((_, i) => i !== index))}>×</button>}
                     </div>
                   ))}
-                  <button type="button" className="add-club" onClick={() => update("clubsServed", [...form.clubsServed, ""])}>+ Agregar otro Club</button>
                 </div>
                 <div className="button-row"><button className="secondary-button" type="button" onClick={() => { setStep(1); setError(""); }}>Atrás</button><button className="primary-button" disabled={busy}>{busy ? "Enviando…" : "Enviar solicitud"}</button></div>
               </> : <>
